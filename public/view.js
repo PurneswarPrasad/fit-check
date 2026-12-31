@@ -170,7 +170,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   let wide = 0, skinNow = null, poses = new Map(), shown = null;
   function pose() {
     let q = poses.get(wide);
-    if (!q) { const put = relax(B, last.rest, last.m, wide), w = put(last.rest, B.A.wi, B.A.wv), c = put(last.under ??= growUnder(B, last.rest, 0.045), U.wi, U.wv); q = { put, w, wN: normals(w, B.A.faces), c, cN: normals(c, U.faces), settled: new Map() }; poses.set(wide, q); }
+    if (!q) { const put = relax(B, last.rest, last.m, wide), w = put(last.rest, B.A.wi, B.A.wv), c = put(last.under ??= growUnder(B, last.rest, 0.045, last.female), U.wi, U.wv); q = { put, w, wN: normals(w, B.A.faces), c, cN: normals(c, U.faces), settled: new Map() }; poses.set(wide, q); }
     skinNow = q; last.put = q.put;
   }
   function commit() {
@@ -416,7 +416,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     if (own?.image) { const a = lin(look.tone), b = lin(own.tone); su.faceTint.value.setRGB(a.r / b.r, a.g / b.g, a.b / b.b); }
     const k = JSON.stringify([person, own?.shape]);
     if (k !== state) {
-      state = k; const f = fit(B, person); if (own?.shape) { await reshape(B, f.rest, own.shape); f.m = measure(B, f.rest, person.height); } last = { ...f, put: null, height: person.height / 100 };
+      state = k; const f = fit(B, person); if (own?.shape) { await reshape(B, f.rest, own.shape); f.m = measure(B, f.rest, person.height); } last = { ...f, female: person.female, put: null, height: person.height / 100 };
       poses = new Map(); wide = 0; pose();
     }
     await dress();
