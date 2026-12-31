@@ -44,10 +44,11 @@ export function plan(it, S, m, height, flat, g) {
 
 // Reshape. Returns the garment's true shape (`flat`) and the shape it starts to drape from (`start`), both in dm on the unposed figure.
 export function tailor(T, S, pos, limb, base, axes, levels, floor, fv, shod) {
-  const n = pos.length / 3, flat = pos.slice(), start = pos.slice(), { k, low, stretch, more } = T, legs = low && S.crotch;
+  const n = pos.length / 3, flat = pos.slice(), start = pos.slice(), { k, low, stretch, more, form } = T, legs = low && S.crotch;
   let top = -99, bot = 99; for (let v = 0; v < n; v++) if (limb[v * 5 + 1] + limb[v * 5 + 2] < 0.5) { top = Math.max(top, pos[v * 3 + 1]); bot = Math.min(bot, pos[v * 3 + 1]); }
-  if (!low) top = Math.min(top, axes.shoulderY); const len = (top - bot), lr = Math.max(0.6, stretch + more / len), slack = q => 1 + (q - 1) * (q > 1 ? (low ? 0.92 : 0.8) : 1);
-  const girth = y => { const { chest, waist, hips } = levels; return y > chest ? mix(k.chest, 1, ease((y - chest) / (axes.neckY - chest))) : y > waist ? mix(k.waist, k.chest, ease((y - waist) / (chest - waist))) : y > hips ? mix(k.hips, k.waist, ease((y - hips) / (waist - hips))) : k.hips; };
+  if (!low) top = Math.min(top, axes.shoulderY); const len = (top - bot), lr = Math.max(0.5, (stretch + more / len) * (form?.long || 1)), slack = q => 1 + (q - 1) * (q > 1 ? (low ? 0.92 : 0.8) : 1);
+  const from = low ? levels.waist : levels.chest, spread = y => (form?.flare && !legs ? 1 + (form.flare - 1) * ease((from - y) / Math.max(1, from - bot)) : 1);
+  const girth0 = y => { const { chest, waist, hips } = levels; return y > chest ? mix(k.chest, 1, ease((y - chest) / (axes.neckY - chest))) : y > waist ? mix(k.waist, k.chest, ease((y - waist) / (chest - waist))) : y > hips ? mix(k.hips, k.waist, ease((y - hips) / (waist - hips))) : k.hips; }, girth = y => girth0(y) * spread(y);
   for (let v = 0; v < n; v++) {
     const a = v * 3, x = pos[a], y = pos[a + 1], z = pos[a + 2], w = [0, 1, 2, 3, 4].map(q => limb[v * 5 + q]); if (!legs) { w[0] += w[3] + w[4]; w[3] = w[4] = 0; }
     for (const [out, soft] of [[flat, false], [start, true]]) {
@@ -56,7 +57,7 @@ export function tailor(T, S, pos, limb, base, axes, levels, floor, fv, shod) {
       if (w[0]) { let q = girth(y); if (soft) { const e = Math.max(0, q - 1), fall = low && legs ? 0 : ease((levels.chest + 0.3 - y) / 3.5), an = Math.atan2(x, z - axes.mid(y)); q = slack(q) + e * 0.42 * fall * Math.sin(an * 9 + 1.3 * Math.sin(an * 2 + 1) + 0.25 * y); } const c = axes.mid(y); put(0, [x * q, y2, axes.mid(y2) + (z - c) * q]); }
       for (const g of [1, 2]) if (w[g]) { const A = axes.arm(g, [x, y, z]), q = 1 + (k.chest - 1) * 0.85, r = soft ? slack(q) : q, to = [x, y, z];
         for (const [t, off, part] of A.sides) { if (!part) continue; const s = t > 0 ? t * (stretch + more * 0.55 / A.len) : t, a0 = A.at(t), a1 = A.at(soft ? Math.min(s, Math.max(t, A.len + 0.75)) : s), h = (r - 1) * ease(t / 1.2); for (let i = 0; i < 3; i++) to[i] += part * (a1[i] - a0[i] + off[i] * h); } put(g, to); }
-      for (const g of [3, 4]) if (w[g]) { const o = axes.leg(g, y), p = axes.leg(g, y2), q = k.hips * mix(1, T.leg, ease((levels.hips - y) / 3)), r = soft ? slack(q) : q; put(g, [p[0] + (x - o[0]) * r, y2, p[2] + (z - o[2]) * r]); }
+      for (const g of [3, 4]) if (w[g]) { const o = axes.leg(g, y), p = axes.leg(g, y2), q = k.hips * mix(1, T.leg * (form?.leg || 1), ease((levels.hips - y) / 3)), r = soft ? slack(q) : q; put(g, [p[0] + (x - o[0]) * r, y2, p[2] + (z - o[2]) * r]); }
       const W = w[0] + w[1] + w[2] + w[3] + w[4] || 1; out[a] = X / W; out[a + 1] = Y / W; out[a + 2] = Z / W;
     }
   }

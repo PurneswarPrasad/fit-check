@@ -4,4 +4,5 @@ Tight curls and the base clothing were made for this app.
 3D drawing: three.js, MIT licence (lib/three-LICENSE.txt).
 Garment, shoe and hat shapes: MakeHuman (CC0 1.0). The blazer, plain trousers, straight skirt, midi dress and pleated dress are by Margaret Toigo and the T-shirt dress by wdg, from MakeHuman community packs, also CC0 1.0. The trainers' design, fabric patterns and draping were made for this app.
 Background removal: U-2-Net small model (github.com/xuebinqin/U-2-Net), Apache 2.0 licence (lib/u2net-LICENSE.txt), run in the browser by ONNX Runtime Web, MIT licence (lib/onnxruntime-LICENSE.txt).
+Finding clothes on people: MediaPipe selfie multiclass segmentation model and MediaPipe Tasks Vision by Google, Apache 2.0 licence (lib/vision/LICENSE.txt).
 Typeface: Instrument Sans, SIL Open Font Licence 1.1 (lib/instrument-sans-LICENSE.txt).

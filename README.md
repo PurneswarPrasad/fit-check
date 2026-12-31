@@ -3,8 +3,11 @@
 See your own clothes on a 3D figure with your proportions.
 
 1. Answer a few short questions and get a realistic 3D figure you can turn all the way round.
-2. Take a photo of a garment. The background is removed, and Claude finds the type, colours, pattern, fabric and other details. You check and correct them.
-3. Tap clothes to put them on, and try them in other sizes and fits.
+2. Take a photo of a garment. The garment is cut out of it, even when someone is wearing it, and Claude finds the type, colours, pattern, fabric and other details. You check and correct them.
+3. The garment on the figure is your photo itself, with its own print, stitching and buttons, laid over a 3D shape. Move points on the photo if the match is off.
+4. Tap clothes to put them on, and try them in other sizes and fits.
+
+One photo cannot show everything. Without a photo of the back, the back is an estimate in the same cloth, and so are the sides and any part hidden by hair, hands or folds. The 3D shape is the closest ready-made one, changed to match the length, width and sleeves in the photo. Shoes and hats are drawn in their colour only.
 
 Fit Check shows how clothes look. It does not tell you whether a garment will fit.
 
@@ -34,7 +37,7 @@ GEMINI_API_KEY=your key from aistudio.google.com
 
 Then stop the app and run `npm start` again. Git ignores `.dev.vars`, so your keys are not uploaded. Never put them in any other file.
 
-Claude reads each photo. Gemini is used only when Claude cannot, for example when the credit runs out. One key is enough. With Claude Sonnet, expect to pay roughly 1 to 2 US cents a photo.
+Claude reads each photo. Gemini is used only when Claude cannot, for example when the credit runs out. One key is enough. With Claude Sonnet, expect to pay roughly 1.5 to 2 US cents a photo.
 
 ### Common problems
 
@@ -93,6 +96,7 @@ These are under `vars` in `wrangler.jsonc`:
 - Only invited people can create an account. Each person sees only their own figure, clothes and photos.
 - Photos are made smaller in the browser before they are sent, which also removes hidden data such as where they were taken.
 - Photos of clothes go to Claude, made by Anthropic. If Claude is not available they go to Gemini. On Gemini's free plan, Google may use them to improve its products, and people may review them. The app says this before anyone joins. Google requires its paid plan for apps offered to people in the EEA, the UK or Switzerland.
+- Cutting the garment out and placing it on the figure happen in the browser. The finished picture is stored with the other photos of that item.
 - Anyone can delete a photo, an item or everything they have stored.
 
 ## How the code is laid out
@@ -103,6 +107,8 @@ These are under `vars` in `wrangler.jsonc`:
 | `public/app.js` | The screens |
 | `public/view.js`, `body.js`, `cloth.js`, `sizes.js`, `garments.js` | The 3D figure, its proportions, how clothes hang, sizes, and the ready-made shapes |
 | `public/photo.js` | Cutting a garment out of its photo and lifting its cloth and print |
+| `public/real.js`, `fit.js` | Placing the photo on the 3D shape: following the garment's outline, matching it to the shape, and changing the shape's length, width and sleeves |
+| `public/lib/vision/`, `public/data/clothes.tflite` | Finding only the clothes when someone is wearing them. This runs in the browser, so it costs nothing and sends nothing |
 | `worker/index.js` | Accounts, wardrobes and photo storage |
 | `worker/look.js` | Reading a photo with Claude, then Gemini |
 | `migrations/` | The database tables |

@@ -3,6 +3,8 @@ import { createFigure } from './view.js';
 import { SLEEVED, SLEEVES, sleeveOf, SHAPES, CATS, PATTERNS, SAMPLES, clash } from './garments.js';
 import { api, keyFrom } from './api.js';
 import * as photo from './photo.js';
+import { outline, fitted, shaped, bare } from './real.js';
+import { POINTS, kindOf, pointsFor } from './fit.js';
 import { LETTERS, CHARTS, CUTS, sizable } from './sizes.js';
 
 const $ = id => document.getElementById(id);
@@ -141,7 +143,8 @@ function wipe() {
 /* wardrobe */
 const W = { q: '', cat: 'all', tint: '', edit: null, note: '', busy: '', code: /^#join=([\w-]{20,})$/.exec(location.hash)?.[1] || '' };
 const items = () => S.items || SAMPLES, find = id => items().find(i => i.id === id);
-const wearing = () => S.on.map(find).filter(Boolean);
+// an item being added or lined up is shown on the figure before it is saved
+const wearing = () => { const on = S.on.map(find).filter(Boolean), t = W.trying; return t ? [...on.filter(i => i.id !== t.id && !clash(t, i)), t] : on; };
 const TINTS = ['Black', 'White', 'Grey', 'Beige', 'Brown', 'Red', 'Pink', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'];
 function tint(hex) { // the everyday name of a colour
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, c = hi - lo, s = c ? c / (1 - Math.abs(2 * l - 1)) : 0;
@@ -154,10 +157,10 @@ const tints = i => [...new Set([i.color, ...(i.pattern && i.pattern !== 'plain' 
 const shot = (i, k) => `/api/photo/${i.id}/${k}?v=${i.v || 0}`;
 const pic = i => (i.photo?.includes('cut') ? shot(i, 'cut') : i.pic) || (i.sample ? `data/p_${i.id}.webp` : '');
 // the cloth and print lifted from an item's photo, loaded once when it is first worn
-const tex = new Map(), dressed = i => (tex.has(i.id + i.v) ? { ...i, ...tex.get(i.id + i.v) } : i);
+const tex = new Map(), dressed = i => (tex.has(i.id + i.v) ? { ...i, ...tex.get(i.id + i.v), ...(i.drawn && { shotF: null, shotB: null, marks: null }) } : i);
 async function cloth(i) {
-  if (!i.photo || tex.has(i.id + i.v)) return; const t = {}, get = async k => { const r = await fetch(shot(i, k)); if (!r.ok) throw new Error('photo ' + r.status); return photo.open(await r.blob(), 600, true); };
-  if (i.pattern === 'photo' && i.photo.includes('cloth')) t.image = await get('cloth'); if (i.photo.includes('print')) t.stamp = await get('print'); tex.set(i.id + i.v, t);
+  if (!i.photo || tex.has(i.id + i.v)) return; const t = {}, get = async k => { const r = await fetch(shot(i, k)); if (!r.ok) throw new Error('photo ' + r.status); return photo.open(await r.blob(), k.startsWith('wear') ? 1400 : 600, true); };
+  if (i.pattern === 'photo' && i.photo.includes('cloth')) t.image = await get('cloth'); if (i.photo.includes('print')) t.stamp = await get('print'); if (i.marks && i.photo.includes('wear')) t.shotF = await get('wear'); if (i.marks?.back && i.photo.includes('wearback')) t.shotB = await get('wearback'); tex.set(i.id + i.v, t);
 }
 async function tap(i) {
   const off = S.on.includes(i.id), out = off ? [] : wearing().filter(w => clash(i, w)); S.on = off ? S.on.filter(x => x !== i.id) : [...S.on.filter(x => !out.some(o => o.id === x)), i.id];
@@ -200,36 +203,94 @@ function wardrobe() {
     el('div', { className: 'go bar' }, el('p', { id: 'note', role: 'status' }, W.note), el('button', { className: 'btn', id: 'off', onclick: async () => { S.on = []; W.note = 'Everything is off.'; save(); marks(); await refresh(); } }, 'Take all off'))].filter(Boolean);
 }
 function itemForm() {
-  const i = W.edit, id = W.from, isNew = !!W.fresh, guess = k => (i.unsure?.includes(k) ? el('span', { className: 'guess' }, 'A guess. Please check.') : null), quit = () => { W.edit = W.fresh = null; draw(true); $('m-' + id)?.focus(); }, put = (k, v) => { i[k] = v; again2(); }; let t = 0, preview = el('img', { alt: '', src: pic(i), className: 'big' });
+  if (W.tune) return tuning();
+  const i = W.edit, id = W.from, isNew = !!W.fresh, guess = k => (i.unsure?.includes(k) ? el('span', { className: 'guess' }, 'A guess. Please check.') : null), quit = () => { W.edit = W.fresh = W.made = W.trying = null; draw(true); $('m-' + id)?.focus(); }, put = (k, v) => { i[k] = v; again2(); }; let t = 0, preview = el('img', { alt: '', src: pic(i), className: 'big' });
   const again2 = () => { if (i.photo) return; clearTimeout(t); t = setTimeout(async () => { if (!fig) return; try { await cloth(i); i.pic = await fig.picture(dressed(i)); preview.src = i.pic; } catch (e) { console.error(e); err.textContent = 'The picture could not be updated. Check your connection and try again.'; } }, 180); };
   const err = el('p', { className: 'warn', role: 'status' }), row = (label, input, g) => el('label', { className: 'row' }, el('span', {}, label, g ? el('br') : '', g), input);
   const two = el('div', {}), more = () => { const p = i.pattern && i.pattern !== 'plain' && i.pattern !== 'photo'; if (p && !i.colors?.length) i.colors = ['#f2efe8']; two.replaceChildren(p ? row('Pattern colour', el('input', { type: 'color', id: 'f-c2', value: i.colors[0], oninput: e => put('colors', [e.target.value, ...(i.colors || []).slice(1)]) })) : ''); }; more();
   const del = el('div', {}), ask1 = () => del.replaceChildren(el('button', { className: 'link red', id: 'f-del', onclick: ask2 }, 'Delete this item')), ask2 = () => { del.replaceChildren(el('div', { style: 'display:flex;gap:10px' }, el('button', { className: 'btn', id: 'f-yes', style: 'background:#b3261e;color:#fff', onclick: async () => { S.items = items().filter(x => x.id !== id); S.on = S.on.filter(x => x !== id); W.note = `${i.name} deleted.`; W.edit = null; save(); draw(true); if (i.photo) { push().then(() => api('DELETE', 'photo/' + id)).catch(() => {}); tex.delete(id + i.v); } await refresh(); } }, 'Delete'), el('button', { className: 'btn', id: 'f-no', onclick: ask1 }, 'Keep it'))); $('f-no').focus(); }; ask1();
   return [title(isNew ? 'Check the details' : 'Edit item'), ...(i.photo || isNew ? photoPart(i) : [preview]),
     row('Name', el('input', { type: 'text', id: 'f-name', maxLength: 60, value: i.name, oninput: e => (i.name = e.target.value) })),
-    row('Type', el('select', { id: 'f-shape', onchange: e => { if (i.photo) i.moved = true; i.shape = e.target.value; i.cat = SHAPES[i.shape].cat; delete i.fabric; delete i.hold; if (!SLEEVED.includes(i.shape)) delete i.sleeve; else i.sleeve = sleeveOf(i.shape, i.info?.sleeves); again2(); } }, Object.entries(CATS).map(([c, n]) => el('optgroup', { label: n }, Object.entries(SHAPES).filter(([, x]) => x.cat === c).map(([k, x]) => el('option', { value: k, selected: k === i.shape }, x.name))))), i.match && i.match !== 'good' ? el('span', { className: 'guess' }, 'The closest shape there is, not an exact one.') : guess('shape')),
-    row('Colour', el('input', { type: 'color', id: 'f-c1', value: i.color, oninput: e => put('color', e.target.value) })),
+    row('Type', el('select', { id: 'f-shape', onchange: e => { if (i.photo) i.moved = true; i.shape = e.target.value; i.cat = SHAPES[i.shape].cat; delete i.fabric; delete i.hold; if (!SLEEVED.includes(i.shape)) delete i.sleeve; else i.sleeve = sleeveOf(i.shape, i.info?.sleeves); again2(); if (i.photo || isNew) reshape(i); } }, Object.entries(CATS).map(([c, n]) => el('optgroup', { label: n }, Object.entries(SHAPES).filter(([, x]) => x.cat === c).map(([k, x]) => el('option', { value: k, selected: k === i.shape }, x.name))))), i.match && i.match !== 'good' ? el('span', { className: 'guess' }, 'The closest shape there is, not an exact one.') : guess('shape')),
+    row(i.marks && !i.drawn ? 'Colour of the sides and back' : 'Colour', el('input', { type: 'color', id: 'f-c1', value: i.color, oninput: e => put('color', e.target.value) })),
     row('Pattern', el('select', { id: 'f-pat', onchange: e => { if (e.target.value === 'photo') { i.size = i.wide; } else i.size = { stripes: 0.3, hoops: 0.32, check: 0.75, gingham: 0.3, dots: 0.35, floral: 0.9 }[e.target.value]; i.pattern = e.target.value; more(); again2(); } }, Object.entries(PATTERNS).filter(([k]) => k !== 'photo' || W.fresh?.cloth || i.photo?.includes('cloth')).map(([k, n]) => el('option', { value: k, selected: k === (i.pattern || 'plain') }, n)))), two,
-    SLEEVED.includes(i.shape) ? row('Sleeves', el('select', { id: 'f-slv', onchange: e => { i.sleeve = +e.target.value || 0; again2(); } }, Object.entries(SLEEVES).map(([k, n]) => el('option', { value: k, selected: +k === (i.sleeve || 0) }, n)))) : null,
+    SLEEVED.includes(i.shape) ? row('Sleeves', el('select', { id: 'f-slv', onchange: e => { i.sleeve = +e.target.value || 0; again2(); if (W.trying) { W.trying = i; refresh(); } } }, [...(i.sleeve && !(i.sleeve in SLEEVES) ? [[i.sleeve, 'As in the photo']] : []), ...Object.entries(SLEEVES)].map(([k, n]) => el('option', { value: k, selected: +k === (i.sleeve || 0) }, n)))) : null,
     row('Size label', el('input', { type: 'text', id: 'f-size', maxLength: 30, placeholder: 'Optional', value: i.label || '', oninput: e => (i.label = e.target.value) })),
     el('p', { className: 'small' }, 'This is a note of the size on the label. To see other sizes on the figure, put the item on and use Size and fit.'), ...infoPart(i, row, guess), err, isNew ? null : del,
-    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: quit }, isNew ? 'Discard' : 'Cancel'), el('button', { className: 'btn main', id: 'next', onclick: async e => { if (isNew) return keep(i, e.target, err); i.name = i.name.trim() || SHAPES[i.shape].name; S.items = items().map(x => (x.id === id ? i : x)); if (S.on.includes(id)) S.on = S.on.filter(x => x === id || !clash(i, find(x))); W.note = `${i.name} saved.`; if (i.photo && i.moved) { delete i.moved; await place3(i); S.items = items().map(x => (x.id === id ? i : x)); } quit(); save(); await refresh(); } }, isNew ? 'Add to wardrobe' : 'Save'))].filter(Boolean);
+    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: () => { const t = W.trying; quit(); if (t) refresh(); } }, isNew ? 'Discard' : 'Cancel'), el('button', { className: 'btn main', id: 'next', onclick: async e => { if (isNew) return keep(i, e.target, err); i.name = i.name.trim() || SHAPES[i.shape].name; S.items = items().map(x => (x.id === id ? i : x)); if (S.on.includes(id)) S.on = S.on.filter(x => x === id || !clash(i, find(x))); W.note = `${i.name} saved.`; if (i.photo && i.moved) { delete i.moved; await place3(i); }
+      if (W.made) { const b = e.target; b.disabled = true; b.textContent = 'Saving…'; try { await Promise.all(Object.entries(W.made.files).map(([k, f]) => api('PUT', `photo/${id}/${k}`, f))); i.photo = [...new Set([...i.photo, ...Object.keys(W.made.files)])]; } catch (x) { err.textContent = 'The changes were not saved. ' + x.message; b.disabled = false; b.textContent = 'Try again'; return; } }
+      S.items = items().map(x => (x.id === id ? i : x)); quit(); save(); await refresh(); } }, isNew ? 'Add to wardrobe' : 'Save'))].filter(Boolean);
 }
 
 /* clothes from a photo */
 const INFO = [['fabricText', 'Fabric', 'fabric'], ['patternText', 'Pattern or print', 'pattern_details'], ['sleeves', 'Sleeve details', 'sleeves'], ['neckline', 'Neckline', 'neckline'], ['length', 'Length', 'length'], ['closure', 'Fastening', 'closure'], ['care', 'Care', 'care'], ['occasions', 'Good for', 'occasions'], ['seasons', 'Weather', 'seasons']];
 const kinds = i => i.photo || Object.keys(W.fresh?.files || {});
 function photoPart(i) {
-  const F = W.fresh, src = k => (F ? F.urls[k] : shot(i, k)), has = kinds(i), fig2 = (k, t) => (has.includes(k) ? el('figure', {}, el('img', { src: src(k), alt: t }), t) : null);
+  const F = W.fresh, src = k => (F ? F.urls[k] : W.made?.urls?.[k] || shot(i, k)), has = kinds(i), fig2 = (k, t) => (has.includes(k) ? el('figure', {}, el('img', { src: src(k), alt: t }), t) : null);
   return [F?.said ? el('p', { className: 'warn', role: 'status' }, F.said) : null, el('div', { className: 'shots' }, fig2('cut', 'Background removed'), fig2('front', 'Your photo'), fig2('back', 'Back')),
-    has.includes('back') ? el('p', { className: 'small' }, 'The back photo was used for the details. On the figure, the back shows the same cloth.') : el('p', { className: 'small' }, 'No back photo, so the back on the figure is an estimate that carries on the same cloth.'),
+    ...realPart(i, has),
     i.by ? el('p', { className: 'small' }, `Details read from the photo by ${i.by === 'claude' ? 'Claude' : 'Gemini'}. Correct anything that is wrong.`) : null,
     F || !has.length ? null : dropPhotos(i)].filter(Boolean);
+}
+// what on the figure is really from the photo, what is an estimate, and ways to correct it
+function realPart(i, has) {
+  const can = !!kindOf(i.shape), p = t => el('p', { className: 'small' }, t); if (!can) return [p('Shoes and hats are drawn in this item’s colour. Their photo is not placed on the figure yet.')];
+  if (!i.marks) return has.includes('front') ? [p('The figure shows a drawing of this item, not the photo itself.'), el('button', { className: 'btn wide', id: 'real', onclick: e => makeReal(i, e.target) }, 'Put the real photo on the figure'), el('p', { className: 'warn', id: 'real-err', role: 'status' })] : [];
+  return [p(i.drawn ? 'The figure shows a drawing in the colour and pattern below.' : `The front on the figure is your photo. ${i.marks.back ? 'The back is your back photo.' : 'The back is an estimate, because there is no back photo.'} The sides, and anything hidden by hands, hair or folds, are filled in from the same cloth.${i.marks.front.thin ? ' A sleeve that is folded away in the photo is an estimate too.' : ''}`),
+    i.drawn ? null : el('button', { className: 'btn wide', id: 'tune', onclick: e => tune(i, e.target) }, 'Adjust the match'),
+    el('label', { className: 'row' }, el('span', {}, 'On the figure'), el('select', { id: 'f-real', onchange: e => { i.drawn = e.target.value === 'drawn'; if (!i.drawn) delete i.drawn; W.trying = i; draw(); refresh(); } }, el('option', { value: 'photo', selected: !i.drawn }, 'The real photo'), el('option', { value: 'drawn', selected: !!i.drawn }, 'A plain drawing')))].filter(Boolean);
+}
+const holds = i => W.fresh || (W.made ??= { files: {} });
+// line the photo up with the shape and put the result in view. R: the photos and where the garment is in them
+async function fitAll(i) {
+  const H = holds(i), R = H.R, r = i.real, no = bare(i); if (!fig || !kindOf(i.shape) || !R) { delete i.marks; delete i.form; return null; }
+  const F = fitted(R.front, R.seen, r.places, i.shape, r.view, r.box, no), g = await fig.garment(i.shape); if (!F) return null;
+  const s = shaped(g, i, F, r.view, no), old = tex.get(i.id + i.v) || {}; tex.delete(i.id + i.v); i.v = (i.v || 0) + 1; i.form = s.form; if (s.sleeve) i.sleeve = s.sleeve; else if (!sleeveOf(i.shape, i.info?.sleeves)) delete i.sleeve; i.marks = { front: F.marks }; Object.assign(r.places, F.places);
+  let B = null; if (R.back && R.seenB) { B = fitted(R.back, R.seenB, r.backPlaces, i.shape, r.backView, null, no); if (B) { i.marks.back = B.marks; Object.assign(r.backPlaces, B.places); } }
+  H.F = F; H.B = B; tex.set(i.id + i.v, { ...old, ...(i.pattern === 'photo' && H.tex && { image: H.tex.image }), ...(H.tex?.stamp && { stamp: H.tex.stamp }), shotF: F.plate, shotB: B?.plate || null }); return F;
+}
+async function files(i) {
+  const H = holds(i), F = H.F; if (!F) return; H.files.wear = await photo.toBlob(F.plate, false, 0.88); if (H.B) H.files.wearback = await photo.toBlob(H.B.plate, false, 0.88);
+  const b = photo.boundsOf(F.own); H.files.cut = await photo.toBlob(photo.trim(photo.cutOut(H.R.front, F.own), b), true); H.urls ??= {}; if (H.urls.cut) URL.revokeObjectURL(H.urls.cut); H.urls.cut = URL.createObjectURL(H.files.cut);
+}
+// the stored photos of an item that is already in the wardrobe
+async function reopen(i) {
+  const H = holds(i); if (H.R) return; const get = async k => { const r = await fetch(shot(i, k)); if (!r.ok) throw new Error('The photo could not be loaded.'); return photo.open(await r.blob()); };
+  const front = await get('front'), back = i.photo.includes('back') ? await get('back') : null; H.R = { front, back }; if (i.real) await outlines(i);
+}
+async function outlines(i) { const R = holds(i).R, r = i.real; R.seen = await outline(R.front, r.view, R.flat); if (r.view === 'worn' && !R.seen.worn) r.view = 'hanging'; if (R.back) { R.seenB = await outline(R.back, r.backView); if (r.backView === 'worn' && !R.seenB.worn) r.backView = 'hanging'; } }
+async function reshape(i) { if (!i.real) return; try { await reopen(i); await fitAll(i); await files(i); } catch (e) { console.error(e); return; } if (W.edit === i) { W.trying = i; draw(); refresh(); } }
+const viewOf = a => ({ view: a?.view || 'flat', backView: a?.view || 'flat', places: a?.places || {}, backPlaces: a?.backPlaces || {} });
+async function makeReal(i, b) {
+  const err = $('real-err'); b.disabled = true; b.textContent = 'Reading the photo again…'; const back = t => { err.textContent = t; b.disabled = false; b.textContent = 'Put the real photo on the figure'; };
+  try { await reopen(i); const r = await askAbout(holds(i).R.front, holds(i).R.back), a = r.found; if (W.edit !== i) return; i.real = { ...viewOf(a), box: a?.box || null }; if (a?.sleeves && !i.info?.sleeves) i.info = { ...i.info, sleeves: a.sleeves }; b.textContent = 'Placing it on the figure…'; await outlines(i); await fitAll(i); await files(i); if (W.edit !== i) return; W.trying = i; if (!a) W.tuneNote = (r.said ? r.said + ' ' : '') + 'Place the points yourself.'; draw(true); refresh(); if (!a) tune(i); }
+  catch (e) { console.error(e); delete i.real; back(e.message || 'That did not work. Please try again.'); }
+}
+async function askAbout(front, back) {
+  if (!A.left) return { said: 'Today’s limit for reading photos has been reached, so please fill in the details yourself.' }; const s = photo.small(front, 1000), f = new FormData(); f.append('front', await photo.toJpeg(s), 'front.jpg'); f.append('w', s.width); f.append('h', s.height); if (back) { const q = photo.small(back, 800); f.append('back', await photo.toJpeg(q), 'back.jpg'); f.append('w2', q.width); f.append('h2', q.height); }
+  try { const r = await api('POST', 'look', f); A.left = r.left; return r; } catch (e) { return { said: e.message }; }
+}
+/* moving the points by hand */
+async function tune(i, b) { if (b) { b.disabled = true; b.textContent = 'Opening the photo…'; } try { await reopen(i); } catch (e) { if (b) { b.disabled = false; b.textContent = e.message + ' Try again'; } return; } if (W.edit !== i) return; W.tune = { side: 'front', was: structuredClone(i.real), sel: null }; draw(true); }
+function tuning() {
+  const i = W.edit, T = W.tune, R = holds(i).R, r = i.real, back = T.side === 'back', P = back ? r.backPlaces : r.places, src = back ? R.back : R.front, names = pointsFor(i.shape, bare(i)), NAMES = POINTS[kindOf(i.shape)], say2 = el('p', { className: 'small', id: 'tune-note', role: 'status' }, W.tuneNote || 'Tap a point, then drag it or use the arrows.'); W.tuneNote = ''; T.sel = names.includes(T.sel) ? T.sel : names[0]; let t = 0, turn = 0;
+  const again = () => { clearTimeout(t); say2.textContent = 'Updating the figure…'; t = setTimeout(async () => { const my = ++turn; try { const keep = i.sleeve; await fitAll(i); if (T.sleeve) i.sleeve = keep; W.trying = i; await refresh(); if (my === turn && W.tune === T) { say2.textContent = 'Figure updated.'; put(); } } catch (e) { console.error(e); say2.textContent = 'That could not be placed. Move the point back a little.'; } }, 350); };
+  const box = el('div', { className: 'tune' }), img = el('canvas', { 'aria-hidden': 'true' }), at = names.map(n => P[n]), lo = k => Math.max(0, Math.min(...at.map(p => p[k])) - 0.1), hi = k => Math.min(1, Math.max(...at.map(p => p[k])) + 0.1), Z = (T.zoom ??= {})[T.side] ??= [lo(0), lo(1), hi(0) - lo(0), hi(1) - lo(1)], s = { width: Z[2] * src.width, height: Z[3] * src.height }, k0 = Math.min(1, 900 / Math.max(s.width, s.height)); img.width = s.width * k0; img.height = s.height * k0; img.getContext('2d').drawImage(src, Z[0] * src.width, Z[1] * src.height, s.width, s.height, 0, 0, img.width, img.height); const seat = (b, p) => { b.style.left = (p[0] - Z[0]) / Z[2] * 100 + '%'; b.style.top = (p[1] - Z[1]) / Z[3] * 100 + '%'; }; box.append(img);
+  const dots = Object.fromEntries(names.map(n => [n, el('button', { type: 'button', className: 'pt', id: 'pt-' + n, 'aria-label': NAMES[n], onclick: () => pick(n), onkeydown: e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d) { e.preventDefault(); pick(n); nudge(...d); } } })])); box.append(...Object.values(dots));
+  const label = el('b', { id: 'pt-name' }), put = () => { for (const n of names) { const p = (back ? r.backPlaces : r.places)[n]; seat(dots[n], p); press(dots[n], n === T.sel); } label.textContent = NAMES[T.sel]; }, pick = n => { T.sel = n; put(); }, move = (n, x, y) => { P[n] = [Math.min(Z[0] + Z[2], Math.max(Z[0], x)), Math.min(Z[1] + Z[3], Math.max(Z[1], y))]; seat(dots[n], P[n]); }, nudge = (x, y) => { move(T.sel, P[T.sel][0] + x * 0.006 * Z[2], P[T.sel][1] + y * 0.006 * Z[2] * src.width / src.height); again(); };
+  for (const n of names) { const b = dots[n]; let on = null; b.addEventListener('pointerdown', e => { e.preventDefault(); b.focus({ preventScroll: true }); pick(n); b.setPointerCapture(e.pointerId); const q = box.getBoundingClientRect(); on = [P[n][0] - (e.clientX - q.left) / q.width * Z[2], P[n][1] - (e.clientY - q.top) / q.height * Z[3]]; }); b.addEventListener('pointermove', e => { if (!on) return; const q = box.getBoundingClientRect(); move(n, (e.clientX - q.left) / q.width * Z[2] + on[0], (e.clientY - q.top) / q.height * Z[3] + on[1]); }); const up = () => { if (on) { on = null; again(); } }; b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); }
+  put(); const arrow = (n, t2, x, y) => el('button', { type: 'button', id: 'mv-' + n, 'aria-label': 'Move ' + n, onclick: () => nudge(x, y) }, t2), leave = () => { W.tune = null; W.trying = i; draw(true); };
+  const worn = back ? r.backView : r.view;
+  return [title('Adjust the match'), el('p', { className: 'soft' }, 'Each point should sit on that part of the garment. Left and right are as you see them in the picture.'),
+    R.back ? el('div', { className: 'seg', role: 'group', 'aria-label': 'Photo' }, [['front', 'Front photo'], ['back', 'Back photo']].map(([k, n]) => press(el('button', { id: 'side-' + k, onclick: () => { T.side = k; draw(); } }, n), T.side === k))) : null, box,
+    el('div', { className: 'nudge' }, label, el('div', { className: 'pick', role: 'group', 'aria-label': 'Move the chosen point' }, arrow('left', '←', -1, 0), arrow('up', '↑', 0, -1), arrow('down', '↓', 0, 1), arrow('right', '→', 1, 0), el('button', { type: 'button', id: 'pt-next', onclick: () => { pick(names[(names.indexOf(T.sel) + 1) % names.length]); } }, 'Next point'))), say2,
+    el('label', { className: 'row' }, el('span', {}, 'In this photo it is'), el('select', { id: 'view', onchange: async e => { r[back ? 'backView' : 'view'] = e.target.value; say2.textContent = 'Finding the outline again…'; await outlines(i); again(); } }, [['worn', 'Being worn'], ['hanging', 'Hanging up'], ['flat', 'Lying flat']].map(([k, n]) => el('option', { value: k, selected: k === worn }, n)))),
+    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: async e => { clearTimeout(t); e.target.disabled = true; i.real = T.was; await outlines(i); await fitAll(i); leave(); refresh(); } }, 'Undo'), el('button', { className: 'btn main', id: 'next', onclick: async e => { clearTimeout(t); e.target.disabled = true; e.target.textContent = 'One moment…'; await fitAll(i); await files(i); leave(); refresh(); } }, 'Use this'))].filter(Boolean);
 }
 function dropPhotos(i) {
   const box = el('div', {}), one = () => box.replaceChildren(el('button', { className: 'link', id: 'p-del', onclick: two }, 'Delete the photos, keep the item')), two = () => box.replaceChildren(el('p', { className: 'small' }, 'The item stays, drawn in its main colour.'), el('div', { style: 'display:flex;gap:10px' }, el('button', { className: 'btn', id: 'p-yes', onclick: async e => {
     e.target.disabled = true; try { await api('DELETE', 'photo/' + i.id); } catch (x) { box.replaceChildren(el('p', { className: 'warn', role: 'alert' }, 'The photos were not deleted. ' + x.message)); return; }
-    const n = { ...find(i.id) }; tex.delete(n.id + n.v); delete n.photo; delete n.decal; if (n.pattern === 'photo') { n.pattern = 'plain'; delete n.size; delete n.tall; } n.v = (n.v || 0) + 1; n.pic = await fig?.picture(n).catch(() => ''); S.items = items().map(x => (x.id === n.id ? n : x)); W.edit = { ...n }; save(); draw(true); refresh(); } }, 'Delete photos'), el('button', { className: 'btn', onclick: one }, 'Keep them'))); one(); return box;
+    const n = { ...find(i.id) }; tex.delete(n.id + n.v); delete n.photo; delete n.decal; delete n.marks; delete n.real; delete n.drawn; W.trying = W.made = null; if (n.pattern === 'photo') { n.pattern = 'plain'; delete n.size; delete n.tall; } n.v = (n.v || 0) + 1; n.pic = await fig?.picture(n).catch(() => ''); S.items = items().map(x => (x.id === n.id ? n : x)); W.edit = { ...n }; save(); draw(true); refresh(); } }, 'Delete photos'), el('button', { className: 'btn', onclick: one }, 'Keep them'))); one(); return box;
 }
 function infoPart(i, row, guess) {
   if (!i.info) return []; const I = (i.info = { ...i.info }), txt = v => (Array.isArray(v) ? v.join(', ') : v || '');
@@ -243,7 +304,7 @@ function adding() {
   const drop = (k, name, hint) => { const face = el('div', { style: 'pointer-events:none' }), show = () => face.replaceChildren(...(D[k] ? [el('img', { src: D[k].url, alt: name + ' chosen' }), el('div', { className: 'small' }, 'Tap to change')] : [el('b', {}, name), el('div', { className: 'small' }, hint)]));
     const inp = el('input', { type: 'file', accept: 'image/*', id: 'file-' + k, 'aria-label': name, onchange: async () => { const f = inp.files[0]; if (!f) return; err.textContent = ''; try { const c = await photo.open(f); if (D[k]) URL.revokeObjectURL(D[k].url); D[k] = { c, url: URL.createObjectURL(await photo.toJpeg(c)) }; } catch (e) { err.textContent = e.message; delete D[k]; } show(); $('next').disabled = !D.front; } }); show(); return el('div', { className: 'drop' }, face, inp); };
   const err = el('p', { className: 'warn', role: 'status' }, D.error || '');
-  return [title('Add clothes from a photo'), el('p', { className: 'soft' }, 'Lay the item flat or hang it up, on its own, in good light. Take it from straight in front, with the whole item in view.'), drop('front', 'Photo of the front', 'Take a photo or choose one'), el('div', { style: 'height:12px' }), drop('back', 'Photo of the back', 'Optional'), err,
+  return [title('Add clothes from a photo'), el('p', { className: 'soft' }, 'The photo itself goes on the figure. Laid flat, hung up or being worn all work. Take it from straight in front in good light, with the whole item in view and nothing in the way: arms a little out, hair back.'), drop('front', 'Photo of the front', 'Take a photo or choose one'), el('div', { style: 'height:12px' }), drop('back', 'Photo of the back', 'Optional. Without it, the back is an estimate.'), err,
     el('p', { className: 'small' }, 'Claude, made by Anthropic, looks at the photo to find the details. If Claude is not available, Google’s Gemini does. Google may use those photos to improve its products, and people there may see them. Leave out faces and anything private.'),
     el('p', { className: 'small' }, A.left ? `You can have ${A.left} more ${A.left === 1 ? 'photo' : 'photos'} read today.` : 'Today’s limit for reading photos has been reached. You can still add this photo and fill in the details yourself.'),
     el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: stop }, 'Cancel'), el('button', { className: 'btn main', id: 'next', disabled: !D.front, onclick: work }, A.left ? 'Read this photo' : 'Continue'))];
@@ -252,8 +313,8 @@ const KNOWN = { stripes: 'photo', across_stripes: 'photo', check: 'photo', dots:
 async function work() {
   const D = W.add, doing = t => { D.doing = t; const n = $('doing'); if (n) n.textContent = t; }, gone = () => W.add !== D; D.step = 'work'; D.url = D.front.url; D.doing = 'Cutting out the background'; D.error = ''; draw(true); await new Promise(r => setTimeout(r, 60));
   let m = null, said = ''; const front = D.front.c;
-  const ask2 = async () => { if (!A.left) return { said: 'Today’s limit for reading photos has been reached, so please fill in the details yourself.' }; const s = photo.small(front, 1000), f = new FormData(); f.append('front', await photo.toJpeg(s), 'front.jpg'); if (D.back) f.append('back', await photo.toJpeg(photo.small(D.back.c, 800)), 'back.jpg'); f.append('w', s.width); f.append('h', s.height); try { const r = await api('POST', 'look', f); A.left = r.left; return r; } catch (e) { return { said: e.message }; } };
-  const asked = ask2(); try { m = await photo.mask(front); } catch (e) { console.error(e); } if (gone()) return; doing('Finding the colours, pattern and details');
+  
+  const asked = askAbout(front, D.back?.c); try { m = await photo.mask(front); } catch (e) { console.error(e); } if (gone()) return; doing('Finding the colours, pattern and details');
   const r = await asked, a = r.found; if (gone()) return; said = r.said || '';
   if (a?.problem === 'not_clothing') { D.step = 'pick'; D.error = 'That does not look like something to wear. Try another photo.'; draw(true); return; }
   if (a?.problem === 'several_items') said = 'There seems to be more than one item in the photo. These details are for the clearest one. A photo of one item works best.'; if (a?.problem === 'too_unclear') said = 'The photo is hard to make out, so check the details closely or try a clearer one.';
@@ -265,8 +326,11 @@ async function work() {
   const i = { id: crypto.randomUUID(), added: Date.now(), v: 1, name: a?.name || SHAPES[shape].name, shape, cat: SHAPES[shape].cat, color, pattern, colors: (a?.colours || []).slice(1).map(c => c.hex), brand: a?.brand || '', label: a?.size || '', match: a?.match, by: a?.by, unsure: (a?.unsure || []).map(k => k), info: Object.fromEntries(['type', 'fabricText', 'fromLabel', 'patternText', 'sleeves', 'neckline', 'length', 'closure', 'care', 'occasions', 'seasons', 'details'].map(k => [k, a?.[k] ?? null])), map: { tall: h * front.height, wide: w * front.width, mid: (box[0] + w / 2) * front.width, top: box[1] * front.height, cloth: [rep.w * front.width, rep.h * front.height], print: stamp ? [(a.print[0] + a.print[2]) / 2 * front.width, (a.print[1] + a.print[3]) / 2 * front.height, (a.print[2] - a.print[0]) * front.width, (a.print[3] - a.print[1]) * front.height] : null } };
   if (a?.weave && !['shoes', 'accessories'].includes(i.cat) && !SHAPES[shape].detail) i.fabric = a.weave; if (a?.cut && a.cut !== 'regular' && !a.unsure.includes('cut')) i.cut = a.cut; await place3(i);
   if (sleeveOf(shape, a?.sleeves)) i.sleeve = sleeveOf(shape, a.sleeves);
-  const files = { front: await photo.toBlob(front, false, 0.8), cut: await photo.toBlob(cut, true), cloth: await photo.toBlob(rep.image, false, 0.88) }; if (D.back) files.back = await photo.toBlob(D.back.c, false, 0.8); if (stamp) files.print = await photo.toBlob(stamp, true, 0.9); if (gone()) return;
-  W.fresh = { files, urls: Object.fromEntries(Object.entries(files).map(([k, b]) => [k, URL.createObjectURL(b)])), said, cloth: true, tex: { image: rep.image, ...(stamp && { stamp }) } }; W.add = null; W.edit = i; W.from = i.id; draw(true);
+  const kept = { front: await photo.toBlob(front, false, 0.8), cut: await photo.toBlob(cut, true), cloth: await photo.toBlob(rep.image, false, 0.88) }; if (D.back) kept.back = await photo.toBlob(D.back.c, false, 0.8); if (stamp) kept.print = await photo.toBlob(stamp, true, 0.9); if (gone()) return;
+  W.fresh = { files: kept, urls: {}, said, cloth: true, tex: { image: rep.image, ...(stamp && { stamp }) }, R: { front, back: D.back?.c || null, flat: m } }; tex.set(i.id + i.v, { ...(i.pattern === 'photo' && { image: rep.image }), ...(stamp && { stamp }) });
+  if (kindOf(shape)) { doing('Placing it on the figure'); i.real = { ...viewOf(a), box: a?.box || null }; try { await outlines(i); await fitAll(i); await files(i); } catch (e) { console.error(e); delete i.marks; delete i.real; delete i.form; W.fresh.said ||= 'The photo could not be placed on the figure, so a drawing is shown instead.'; } if (gone()) { W.fresh = null; return; }
+    const lost = i.real && pointsFor(shape, bare(i)).filter(n => !a?.places?.[n]).length; if (lost > 4) W.fresh.said ||= 'Some parts were hard to find in the photo, so check how it sits on the figure and use Adjust the match if it is off.'; }
+  for (const k in kept) if (!W.fresh.urls[k]) W.fresh.urls[k] = URL.createObjectURL(kept[k]); W.add = null; W.edit = i; W.from = i.id; W.trying = i; draw(true); refresh();
 }
 // how large the cloth's repeat and the print are on the chosen 3D shape
 async function place3(i) {
@@ -275,9 +339,10 @@ async function place3(i) {
 }
 async function keep(i, b, err) {
   const F = W.fresh; b.disabled = true; b.textContent = 'Saving…'; err.textContent = ''; i.name = i.name.trim() || SHAPES[i.shape].name; if (i.moved) { delete i.moved; await place3(i); }
+  const shots = tex.get(i.id + i.v);
   try { const send = Object.entries(F.files).filter(([k]) => k !== 'print' || i.decal); await Promise.all(send.map(([k, f]) => api('PUT', `photo/${i.id}/${k}`, f))); i.photo = send.map(([k]) => k); }
   catch (e) { err.textContent = 'The photo was not saved. ' + e.message; b.disabled = false; b.textContent = 'Try again'; return; }
-  tex.set(i.id + i.v, { ...(i.pattern === 'photo' && { image: F.tex.image }), ...(F.tex.stamp && { stamp: F.tex.stamp }) }); Object.values(F.urls).forEach(u => URL.revokeObjectURL(u)); W.fresh = W.edit = null; S.items = [i, ...items()]; Object.assign(W, { q: '', cat: 'all', tint: '' }); save(); draw(true); await tap(i);
+  tex.set(i.id + i.v, { ...(shots?.shotF && { shotF: shots.shotF, shotB: shots.shotB }), ...(i.pattern === 'photo' && { image: F.tex.image }), ...(F.tex.stamp && { stamp: F.tex.stamp }) }); Object.values(F.urls).forEach(u => URL.revokeObjectURL(u)); W.fresh = W.edit = W.trying = null; S.items = [i, ...items()]; Object.assign(W, { q: '', cat: 'all', tint: '' }); save(); draw(true); await tap(i);
 }
 
 /* accounts */

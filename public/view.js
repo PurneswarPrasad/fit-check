@@ -1,6 +1,7 @@
 // Draws the figure: materials, light, camera and controls. Geometry comes from body.js.
 import * as THREE from './lib/three.module.min.js';
 import { readPack, openBody, openProxy, fit, relax, attach, attachWeights, normals, growUnder, underFaces, joint } from './body.js';
+import { mapOnto, sleeveLine, neckLine } from './fit.js';
 import { openGarment, refined, surface, groups, settle, hemDistance, covered } from './cloth.js';
 import { SHAPES, tile } from './garments.js';
 import { plan, tailor, axesOf, sizable, sizeKey, around, spare } from './sizes.js';
@@ -181,7 +182,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   /* clothes */
   const FAB = { jersey: 0, weave: 1, twill: 2, denim: 3, wool: 4, satin: 5, leather: 6, canvas: 7, knit: 8 };
   const LOOK = { jersey: [0.9, 0.35], weave: [0.82, 0.25], twill: [0.85, 0.2], denim: [0.88, 0.15], wool: [0.94, 0.5], satin: [0.56, 0.3], leather: [0.42, 0], canvas: [0.8, 0], knit: [0.95, 0.6] };
-  const FABRIC = `uniform vec3 col;uniform sampler2D pat,det;uniform vec2 patSize;uniform vec4 decBox;uniform sampler2D dec;uniform float wearAmt,detKind,fab,hem,bright;varying vec2 vPat;varying float vEdge;
+  const FABRIC = `uniform vec3 col;uniform sampler2D pat,det;uniform vec2 patSize;uniform vec4 decBox;uniform sampler2D dec,shotF,shotB;uniform vec2 shotOn;varying vec3 vShotF,vShotB;uniform float wearAmt,detKind,fab,hem,bright;varying vec2 vPat;varying float vEdge;
     float thread(vec2 p){ if(fab<.5) {vec2 q=p*vec2(95.,70.);return abs(sin(q.x+sin(q.y)*.6))*.6+.4*abs(sin(q.y));}
       if(fab<1.5||fab>6.5&&fab<7.5) {vec2 q=p*(fab>6.?90.:140.);return .5+.25*sin(q.x)+.25*sin(q.y);}
       if(fab<3.5) return abs(sin((p.x+p.y)*85.));
@@ -192,23 +193,24 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   const mats = new Map();
   function garmentMat(it, shape) {
     const f = it.fabric || shape.fabric, [rough, sheen] = LOOK[f];
-    const u = { col: { value: lin(it.color) }, pat: { value: null }, det: { value: null }, patSize: { value: new THREE.Vector2() }, dec: { value: null }, decBox: { value: new THREE.Vector4() }, wearAmt: { value: 0 }, detKind: { value: 0 }, fab: { value: FAB[f] }, hem: { value: shape.cat === 'shoes' || shape.cat === 'accessories' ? 0 : 1 }, bright: { value: 1 } };
+    const u = { col: { value: lin(it.color) }, pat: { value: null }, det: { value: null }, patSize: { value: new THREE.Vector2() }, dec: { value: null }, decBox: { value: new THREE.Vector4() }, shotF: { value: null }, shotB: { value: null }, shotOn: { value: new THREE.Vector2() }, wearAmt: { value: 0 }, detKind: { value: 0 }, fab: { value: FAB[f] }, hem: { value: shape.cat === 'shoes' || shape.cat === 'accessories' ? 0 : 1 }, bright: { value: 1 } };
     const m = new THREE.MeshPhysicalMaterial({ roughness: rough, sheen, sheenRoughness: 0.5, sheenColor: lin(it.color).lerp(lin('#ffffff'), 0.35), side: 2 });
     if (f === 'leather') { m.specularIntensity = 0.7; m.clearcoat = 0.25; m.clearcoatRoughness = 0.35; }
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, u);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aBase;attribute vec2 aPat;attribute float aEdge,aHide;varying vec3 vBase;varying vec2 vPat,vGuv;varying float vEdge,vHide;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBase=aBase;vPat=aPat;vEdge=aEdge;vHide=aHide;vGuv=uv;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aBase;attribute vec2 aPat;attribute float aEdge,aHide;attribute vec3 aShotF,aShotB;varying vec3 vBase,vShotF,vShotB;varying vec2 vPat,vGuv;varying float vEdge,vHide;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBase=aBase;vPat=aPat;vShotF=aShotF;vShotB=aShotB;vEdge=aEdge;vHide=aHide;vGuv=uv;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBase;varying vec2 vGuv;varying float vHide;' + UNDER + FABRIC)
         .replace('#include <map_fragment>', `if(vHide>.022||vEdge<-.0001) discard;
           vec3 base=col; if(patSize.x>0.) base=texture2D(pat,vPat/patSize).rgb;
           if(decBox.z>0.&&vBase.z>0.){ vec2 q=(vBase.xy-decBox.xy)/decBox.zw+.5; if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.){ vec4 e=texture2D(dec,q); base=mix(base,e.rgb,e.a); } }
-          if(detKind>.5&&detKind<1.5){float d=texture2D(det,vGuv).r*2.; base*=mix(1.,d,wearAmt);}
-          if(detKind>1.5){vec3 d=texture2D(det,vGuv).rgb; base=col*mix(1.,dot(d,vec3(.35,.5,.15))*bright,wearAmt);}
-          float fine=1.-smoothstep(.003,.011,length(fwidth(vPat)));
+          float real=0.; if(shotOn.y>.5&&vShotB.z>0.){ base=mix(base,texture2D(shotB,vShotB.xy).rgb,vShotB.z); real=vShotB.z; } if(shotOn.x>.5&&vShotF.z>0.){ base=mix(base,texture2D(shotF,vShotF.xy).rgb,vShotF.z); real=max(real,vShotF.z); }
+          if(detKind>.5&&detKind<1.5&&shotOn.x<.5){float d=texture2D(det,vGuv).r*2.; base*=mix(1.,d,wearAmt);}
+          if(detKind>1.5&&shotOn.x<.5){vec3 d=texture2D(det,vGuv).rgb; base=col*mix(1.,dot(d,vec3(.35,.5,.15))*bright,wearAmt);}
+          float fine=(1.-smoothstep(.003,.011,length(fwidth(vPat))))*(1.-.7*real);
           float th=thread(vPat); base*=mix(1.,.8+.4*th,fine*(fab>5.&&fab<7.?.25:.6));
-          base*=.965+.07*vnoise(vPat*vec2(9.,5.));
+          base*=mix(.965+.07*vnoise(vPat*vec2(9.,5.)),1.,real);
           if(fab>2.5&&fab<3.5) base=mix(base,vec3(dot(base,vec3(.34))*1.5),(.16*vnoise(vPat*vec2(60.,7.))));
-          if(hem>.5){ float st=smoothstep(.0011,.0004,abs(vEdge-.016))*step(.35,fract((vPat.x+vPat.y)*22.)); base*=1.-.28*st*fine; base*=mix(.8,1.,smoothstep(0.,.0025,vEdge)); base*=1.-.10*smoothstep(.0022,.0,abs(vEdge-.0185)); }
+          if(hem>.5){ float st=smoothstep(.0011,.0004,abs(vEdge-.016))*step(.35,fract((vPat.x+vPat.y)*22.)); base*=1.-.28*st*fine; base*=mix(.8,1.,smoothstep(0.,.0025,vEdge)); base*=1.-.10*(1.-real)*smoothstep(.0022,.0,abs(vEdge-.0185)); }
           SOLE
           if(!gl_FrontFacing) base*=.62; diffuseColor.rgb=base;`.replace('SOLE', it.shape === 'shoes_trainer' ? 'float so=smoothstep(-7.86,-7.89,vBase.y); base=mix(base,vec3(.8,.79,.76)*(.9+.1*step(.5,fract(vBase.y*22.))),so);' : ''))
         .replace('#include <opaque_fragment>', 'outgoingLight+=diffuseColor.rgb*.07;\n#include <opaque_fragment>')
@@ -219,15 +221,18 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   }
   const patTex = new Map();
   async function dressMat(it, shape) {
-    const k = JSON.stringify([it.shape, it.color, it.pattern, it.colors, it.size, it.fabric, it.tall, it.decal, (it.image || it.stamp) && it.id + it.v]); if (mats.has(k)) return mats.get(k);
+    const k = JSON.stringify([it.shape, it.color, it.pattern, it.colors, it.size, it.fabric, it.tall, it.decal, (it.image || it.stamp || it.shotF) && it.id + it.v]); if (mats.has(k)) return mats.get(k);
     const m = garmentMat(it, shape), u = m.userData.u;
     if (it.pattern && it.pattern !== 'plain' && (it.pattern !== 'photo' || it.image)) {
       let t = patTex.get(k); if (!t) { t = new THREE.CanvasTexture(it.pattern === 'photo' ? it.image : tile(it.pattern, [it.color, ...(it.colors || [])])); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; patTex.set(k, t); }
       u.pat.value = t; u.patSize.value.set(it.size || 0.4, it.pattern === 'photo' && it.tall || it.size || 0.4);
     }
-    if (it.stamp && it.decal) { const t = new THREE.CanvasTexture(it.stamp); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; u.dec.value = t; u.decBox.value.fromArray(it.decal); }
+    let shots; for (const [k2, c] of [['shotF', it.shotF], ['shotB', it.shotB]]) if (c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.flipY = false; (shots ??= []).push(t); u[k2].value = t; u.shotOn.value[k2 === 'shotF' ? 'x' : 'y'] = 1; }
+    if (it.stamp && it.decal && !it.shotF) { const t = new THREE.CanvasTexture(it.stamp); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; u.dec.value = t; u.decBox.value.fromArray(it.decal); }
     if (shape.detail) { u.det.value = await tex(`g_${it.shape}.webp`, shape.detail === 2); u.detKind.value = shape.detail; u.wearAmt.value = it.wear ?? (shape.detail === 2 ? 1 : 0.8); u.bright.value = { shoes_leather: 7, shoes_trainer: 1.35, hat: 5 }[it.shape] || 1; }
     if (shape.n) { m.normalMap = await tex(`g_${it.shape}_n.webp`, false); m.normalScale.set(shape.n, shape.n); }
+    // an item whose photo was lined up again leaves its earlier pictures behind
+    if (it.shotF) { m.userData.shots = shots; m.userData.of = it.id; for (const [q, o] of mats) if (o.userData.of === it.id && !worn.some(w => w.material === o)) { o.userData.shots?.forEach(t => t.dispose()); o.dispose(); mats.delete(q); } }
     mats.set(k, m); return m;
   }
   const opened = {}, garment = id => opened[id] ??= get(`g_${id}.json`).then(readPack).then(h => {
@@ -237,7 +242,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     const L = new Float32Array(px.n * 5), li = B.limbOf || groups(B, px.wi, px.wv, 1) && B.limbOf; for (let v = 0; v < px.n; v++) for (let k = 0; k < 4; k++) L[v * 5 + li[px.wi[v * 4 + k]]] += px.wv[v * 4 + k];
     g.limb = L; if (g.trim) g.trim.of = L;
     let l = L; for (const s of g.steps) { const o = new Float32Array(s.n * 5); for (let r = 0; r < s.n; r++) for (let j = s.o[r]; j < s.o[r + 1]; j++) for (let k = 0; k < 5; k++) o[r * 5 + k] += s.w[j] * l[s.i[j] * 5 + k]; l = o; }
-    g.main = new Uint8Array(g.n); g.ok = new Uint8Array(g.n);
+    g.limbs = l; g.main = new Uint8Array(g.n); g.ok = new Uint8Array(g.n);
     for (let v = 0; v < g.n; v++) { let b = 0; for (let k = 1; k < 5; k++) if (l[v * 5 + k] > l[v * 5 + b]) b = k; g.main[v] = b; for (let k = 0; k < 5; k++) if (k === b || l[v * 5 + k] > (k ? 0.06 : 0.02)) g.ok[v] |= 1 << k; if (b > 2 && g.base[v * 3 + 1] > -1.2) g.ok[v] |= 1; }
     // the side of a loose top may touch the arm, but must not climb round to its far side or pass for its sleeve
     g.own = g.ok.map((o, v) => { if (g.main[v] === 0) for (const k of [1, 2]) if (l[v * 5 + k] < 0.4) o &= ~(1 << k); return o; });
@@ -248,6 +253,12 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     G.userData.vi.forEach((v, i) => { for (let k = 0; k < 2; k++) P2[i * 2 + k] = pat[ti[i] * 2 + k]; for (let k = 0; k < 3; k++) Q[i * 3 + k] = base[v * 3 + k]; });
     G.setAttribute('aPat', new THREE.BufferAttribute(P2, 2)); G.setAttribute('aBase', new THREE.BufferAttribute(Q, 3));
     G.setAttribute('aEdge', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); G.setAttribute('aHide', new THREE.BufferAttribute(new Float32Array(n), 1)); return G;
+  }
+  // where each point of the cloth finds its own spot in the item's photo
+  const spots = new Map();
+  function photoOn(G, g, it) {
+    for (const [name, c, marks, dir] of [['aShotF', it.shotF, it.marks?.front, 1], ['aShotB', it.shotB, it.marks?.back, -1]]) { if (!c || !marks) continue; const k = [name, it.id, it.v, it.shape, it.sleeve].join('|'); let a = spots.get(k); if (!a) { a = mapOnto(g, it.shape, marks, marks.view, it.sleeve, dir, it.form); spots.set(k, a); if (spots.size > 40) spots.delete(spots.keys().next().value); }
+      const vi = G.userData.vi, Q = new Float32Array(vi.length * 3); vi.forEach((v, i) => { for (let q = 0; q < 3; q++) Q[i * 3 + q] = a[v * 3 + q]; }); G.setAttribute(name, new THREE.BufferAttribute(Q, 3)); }
   }
   const lay = (G, name, a) => { const t = G.attributes[name]; G.userData.vi.forEach((v, i) => (t.array[i] = a[v])); t.needsUpdate = true; };
   let outfit = [], worn = [], job = 0, rooms = new Map();
@@ -272,20 +283,25 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   }
   // Shorter sleeves are the long ones ended part way down. how: share of the way from shoulder to wrist
   const sleeveDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: 2 }); sleeveDepth.onBeforeCompile = s => { s.vertexShader = 'attribute float aEdge;varying float vEdge;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge=aEdge;'); s.fragmentShader = 'varying float vEdge;\n' + s.fragmentShader.replace('void main() {', 'void main() {\nif(vEdge<0.) discard;'); };
-  function shorten(g, x, edge, how) {
+  function shorten(g, x, edge, it) {
     for (const side of [1, 2]) {
-      const arm = [], end = []; for (let v = 0; v < g.n; v++) if (g.main[v] === side) { arm.push(v); if (g.open[v]) end.push(v); } if (!end.length) continue;
-      const mean = (l, p) => [0, 1, 2].map(k => l.reduce((t, v) => t + p[v * 3 + k], 0) / l.length), far = Math.abs(mean(end, g.base)[0]), near = arm.reduce((m, v) => Math.min(m, Math.abs(g.base[v * 3])), 9), at = v => (Math.abs(g.base[v * 3]) - near) / (far - near), a = mean(arm.filter(v => at(v) < 0.2), x), b = mean(end, x), len = Math.hypot(...a.map((q, k) => b[k] - q)) / 0.9;
-      // measured along the arm as it lies on the unmorphed body, so the edge runs straight round it
-      const A = mean(arm.filter(v => at(v) < 0.2), g.base), E = mean(end, g.base), d = E.map((q, k) => q - A[k]), L = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
-      for (const v of arm) { const t = 0.1 + 0.9 * ((g.base[v * 3] - A[0]) * d[0] + (g.base[v * 3 + 1] - A[1]) * d[1] + (g.base[v * 3 + 2] - A[2]) * d[2]) / L; edge[v] = Math.min(edge[v], (how - t) * len); }
+      const l = sleeveLine(g, it.shape, side), t = v => ((g.base[v * 3] - l.s[0]) * l.d[0] + (g.base[v * 3 + 1] - l.s[1]) * l.d[1]) / l.L, mean = q => [0, 1, 2].map(k => q.reduce((s, v) => s + x[v * 3 + k], 0) / (q.length || 1)), arm = []; for (let v = 0; v < g.n; v++) if (g.main[v] === side) arm.push(v);
+      const a = mean(arm.filter(v => Math.abs(t(v) - 0.3) < 0.06)), b = mean(arm.filter(v => Math.abs(t(v) - 0.9) < 0.06)), len = Math.hypot(...a.map((q, k) => b[k] - q)) / 0.6, at = q => [0, 1, 2].map(k => q.reduce((s, v) => s + g.base[v * 3 + k], 0) / (q.length || 1));
+      // below the elbow the arm also comes forward, so the edge is squared to the forearm
+      const M = at(arm.filter(v => Math.abs(t(v) - 0.62) < 0.05)), E = at(arm.filter(v => t(v) > 0.93)), D = E.map((q, k) => q - M[k]), L = D.reduce((s, q) => s + q * q, 0) || 1, fore = v => 0.62 + 0.35 * D.reduce((s, q, k) => s + q * (g.base[v * 3 + k] - M[k]), 0) / L;
+      for (const v of arm) edge[v] = Math.min(edge[v], (it.sleeve - (it.sleeve > 0.6 && t(v) > 0.45 ? fore(v) : t(v))) * len);
     }
+  }
+  // A neck opening as deep as the one in the photo, where the ready-made shape's is higher
+  function openNeck(g, edge, it) {
+    const [nx, y0] = it.form.neck; if (!['tee', 'tee_fitted', 'longsleeve', 'dress_shift'].includes(it.shape) || y0 > neckLine(g, it.shape) - 0.15) return; const top = 5.95, p = it.form.vee ? 1.15 : 2.4;
+    for (let v = 0; v < g.n; v++) { const X = Math.abs(g.base[v * 3]), Y = g.base[v * 3 + 1]; if (g.main[v] || g.base[v * 3 + 2] < 0 || Y < y0 - 1 || X > nx + 0.6) continue; const line = y0 + (top - y0) * (X / nx) ** p, slope = (top - y0) * p / nx * Math.max(0.05, X / nx) ** (p - 1); edge[v] = Math.min(edge[v], (line - Y) * 0.1 / Math.sqrt(1 + slope * slope)); }
   }
   function settleOne(sk, sig, it, g, done) {
     const S = SHAPES[it.shape], f = last; let r = sk.settled.get(sig); if (r) return r;
     const flat0 = attach(B, f.rest, g.px); if (S.even) evenWaist(g, flat0); const sc = f.m.scale / 100, pose0 = q => refined(g, sk.put(q, g.px.wi, g.px.wv)), fitted = pose0(flat0); let posed = fitted, flat = refined(g, flat0), opt = S, room = null;
-    if (sizeKey(it) && sizable(S)) { // its own size and cut, instead of one matched to the figure
-      const T = plan(it, S, f.m, f.height * 100, flat, g); room = T.room; if (it.covered) { for (const k in T.k) if (T.k[k] > 1) T.k[k] = 1 + (T.k[k] - 1) * 0.3; T.extra *= 0.3; T.leg = Math.min(T.leg, 1.05); }
+    if ((sizeKey(it) || it.form) && sizable(S)) { // its own size and cut, instead of one matched to the figure
+      const T = plan(it, S, f.m, f.height * 100, flat, g); T.form = it.form; room = T.room; if (it.covered) { for (const k in T.k) if (T.k[k] > 1) T.k[k] = 1 + (T.k[k] - 1) * 0.3; T.extra *= 0.3; T.leg = Math.min(T.leg, 1.05); }
       f.axes ??= axesOf(f.rest, n => joint(B, f.rest, n), B.isArm, 13380); const c = tailor(T, S, flat0, g.limb, g.px.base, f.axes, f.m.levels, f.m.floor, g.px.fv, it.shod);
       posed = pose0(c.start); flat = refined(g, c.flat); opt = { ...S, ease: 1, floor: 0.004, big: T.extra > 0.06, loose: S.loose + Math.min(0.09, T.extra * 0.2) + (T.more > 0.2 ? 0.01 : 0), steps: Math.max(S.steps || 60, T.extra > 0.08 ? 80 : 0) };
       if (done.length && T.k.hips < 1.06 && !T.low) opt.gap = S.gap + 0.005; // pulled tight over another layer
@@ -295,7 +311,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     flat = flat.map(v => v * sc);
     let x = posed; if (S.grow) { const c = [0, 1, 2].map(k => { let lo = 1e9, hi = -1e9; for (let i = k; i < x.length; i += 3) { lo = Math.min(lo, x[i]); hi = Math.max(hi, x[i]); } return k === 1 ? lo : (lo + hi) / 2; }); for (let i = 0; i < x.length; i++) x[i] = c[i % 3] + (x[i] - c[i % 3]) * S.grow; }
     if (S.loose) { const t0 = performance.now(); x = settle(g, posed, flat, room && opt.big ? g.own : g.ok, [sk.surf.S, ...done.map(d => d.S)], opt); if (globalThis.TIME) console.log(it.shape, g.n, Math.round(performance.now() - t0) + 'ms'); }
-    const N = normals(x, g.fv), edge = hemDistance(g, x, S.slit); if (it.sleeve) shorten(g, x, edge, it.sleeve);
+    const N = normals(x, g.fv), edge = hemDistance(g, x, S.slit); if (it.sleeve) shorten(g, x, edge, it); if (it.form?.neck) openNeck(g, edge, it);
     // a turned-in hem pulled flat would show through its own outer face: keep the two layers apart
     if (room) for (let v = 0; v < g.n; v++) { const w = 0.002 * Math.min(1, Math.max(0, 2 - edge[v] / 0.03)); for (let k = 0; k < 3; k++) x[v * 3 + k] += N[v * 3 + k] * w; }
     const surf = surface(x, N, g.main, edge, S.cat === 'shoes' ? lining(x, N, g.main) : undefined); surf.ok = g.own;
@@ -304,7 +320,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   }
   async function dress() {
     const my = ++job, f = last; if (!f) return;
-    const coat = outfit.some(i => SHAPES[i.shape]?.cat === 'outerwear'), items = outfit.filter(i => SHAPES[i.shape]).map(i => ({ ...i, covered: coat && SHAPES[i.shape].cat !== 'outerwear' && SHAPES[i.shape].cat !== 'bottoms', shod: outfit.some(o => SHAPES[o.shape]?.cat === 'shoes') })).sort((a, b) => SHAPES[a.shape].layer - SHAPES[b.shape].layer), tag = i => i.shape + (i.sleeve || '') + (sizeKey(i) && sizable(SHAPES[i.shape]) ? ':' + sizeKey(i) + (i.covered ? 'c' : '') : '');
+    const coat = outfit.some(i => SHAPES[i.shape]?.cat === 'outerwear'), items = outfit.filter(i => SHAPES[i.shape]).map(i => ({ ...i, covered: coat && SHAPES[i.shape].cat !== 'outerwear' && SHAPES[i.shape].cat !== 'bottoms', shod: outfit.some(o => SHAPES[o.shape]?.cat === 'shoes') })).sort((a, b) => SHAPES[a.shape].layer - SHAPES[b.shape].layer), tag = i => i.shape + (i.sleeve || '') + ((sizeKey(i) || i.form) && sizable(SHAPES[i.shape]) ? ':' + sizeKey(i) + (i.form ? JSON.stringify(i.form) : '') + (i.covered ? 'c' : '') : '');
     const [gs, ms] = await Promise.all([Promise.all(items.map(i => garment(i.shape))), Promise.all(items.map(i => dressMat(i, SHAPES[i.shape])))]);
     if (my !== job) return;
     const w = Math.max(0, ...items.map(i => (SHAPES[i.shape].wide || 0) + (!sizable(SHAPES[i.shape]) || SHAPES[i.shape].cat === 'bottoms' ? 0 : Math.max({ relaxed: 0.12, oversized: 0.28 }[i.cut] || 0, i.fit ? Math.min(0.55, Math.round(spare(i, f.m) / 5) * 0.075) : 0)))); if (w !== wide) { wide = w; pose(); }
@@ -323,6 +339,10 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     const hide = done.map(r => new Float32Array(r.x.length / 3)), hs = new Float32Array(B.N), hc = new Float32Array(U.verts.length), cm = U.verts.map(v => bodySurf.main[v]);
     const hasShoes = items.some(i => SHAPES[i.shape].cat === 'shoes');
     done.forEach((r, q) => { covered(bodySurf.S.pos, bodySurf.S.nor, bodySurf.main, r.S, hs); covered(sk.c, sk.cN, cm, r.S, hc); for (let i = 0; i < q; i++) covered(done[i].x, done[i].N, gs[i].main, r.S, hide[i], SHAPES[items[i].shape].cat === 'shoes' ? 0.03 : undefined); });
+    // a long top covers the trousers beneath it right down to near its hem, however close the two lie
+    done.forEach((r, q) => { const G = gs[q], c = SHAPES[items[q].shape].cat; if (!items[q].form || (c !== 'tops' && c !== 'dresses')) return; const hem = [], at = (x, z) => Math.floor((Math.atan2(x, z) / Math.PI + 1) * 17.999), bin = new Float32Array(36).fill(-9), split = ['shirt', 'blouse'].includes(items[q].shape); for (let v = 0; v < G.n; v++) if (G.open[v] && G.main[v] !== 1 && G.main[v] !== 2 && G.base[v * 3 + 1] < 2) hem.push(v);
+      for (const v of hem) for (const o of [-1, 0, 1]) { const b = (at(r.x[v * 3], r.x[v * 3 + 2]) + o + 36) % 36; bin[b] = Math.max(bin[b], r.x[v * 3 + 1]); } if (split) { const side = Math.max(...[...bin.slice(9, 14), ...bin.slice(22, 27)]); for (let b = 0; b < 36; b++) bin[b] = Math.min(bin[b], side); }
+      for (let i = 0; i < done.length; i++) if (SHAPES[items[i].shape].cat === 'bottoms') for (let v = 0; v < gs[i].n; v++) { const x = done[i].x[v * 3], y = done[i].x[v * 3 + 1], z = done[i].x[v * 3 + 2], b = bin[at(x, z)]; if (b > -9 && !(split && z > 0 && Math.abs(x) < 0.05)) hide[i][v] = Math.max(hide[i][v], Math.min(0.08, y - b - 0.025)); } });
     // a sleeve that falls past the hand covers all of it, spread thumb included
     for (const side of [1, 2]) { const P = bodySurf.S.pos, X = v => Math.abs(B.A.pos[v * 3]), arm = []; let far = 0; for (let v = 0; v < 13380; v++) if (bodySurf.main[v] === side) { arm.push(v); far = Math.max(far, X(v)); }
       const mean = (l, p) => [0, 1, 2].map(k => l.reduce((t, v) => t + p[v * 3 + k], 0) / (l.length || 1)), a = mean(arm.filter(v => X(v) > far * 0.55 && X(v) < far * 0.68), P), b = mean(arm.filter(v => X(v) > far * 0.9), P), d = b.map((q, k) => q - a[k]), len = Math.hypot(...d), along = p => ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len;
@@ -338,8 +358,8 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     commit(); lay(bodyG, 'aHide', hs); lay(clothG, 'aHide', hc);
     worn.forEach(o => { man.remove(o); o.geometry.dispose(); }); worn = [];
     let lift = 0;
-    done.forEach((r, q) => { const g = gs[q], G = gather4(g, g.uv, g.pat, g.base); pour(G, r.x, r.N); lay(G, 'aEdge', r.edge); lay(G, 'aHide', hide[q]); worn.push(add(G, ms[q], 0, true)); if (items[q].sleeve) worn.at(-1).customDepthMaterial = sleeveDepth; worn.at(-1).userData = { shape: items[q].shape, x: r.x, g };
-      if (r.trim) { const t = g.trim, T = gather4(t, t.uv, t.pat, t.base); pour(T, r.trim.x, r.trim.N); worn.push(add(T, ms[q], 0, false)); }
+    done.forEach((r, q) => { const g = gs[q], G = gather4(g, g.uv, g.pat, g.base); pour(G, r.x, r.N); lay(G, 'aEdge', r.edge); lay(G, 'aHide', hide[q]); photoOn(G, g, items[q]); worn.push(add(G, ms[q], 0, true)); if (items[q].sleeve || items[q].form?.neck) worn.at(-1).customDepthMaterial = sleeveDepth; worn.at(-1).userData = { shape: items[q].shape, x: r.x, g };
+      if (r.trim && !items[q].shotF) { const t = g.trim, T = gather4(t, t.uv, t.pat, t.base); pour(T, r.trim.x, r.trim.N); worn.push(add(T, ms[q], 0, false)); }
       if (SHAPES[items[q].shape].cat === 'shoes') { let y = 0; for (let i = 1; i < r.x.length; i += 3) y = Math.min(y, r.x[i]); lift = -y; } });
     const gapes = (i, q) => ['shirt', 'blouse'].includes(i.shape) && done[q].room && Object.values(done[q].room).some(v => v < 1), on = h => items.some((i, q) => SHAPES[i.shape].hides === h && !gapes(i, q)); su.undies.value.set(on('top') ? 0 : 1, on('low') ? 0 : 1);
     man.position.y = lift; hatOn = items.some(i => i.shape === 'hat'); tuck(); wake();
@@ -359,8 +379,8 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   // a picture of one item on its own, for the wardrobe
   async function picture(it, px = 320) {
     const S = SHAPES[it.shape], [g, m] = await Promise.all([garment(it.shape), dressMat(it, S)]), sk = skinNow; resting(sk);
-    const r = settleOne(sk, '|' + it.shape + (it.sleeve || ''), { ...it, fit: '', cut: '' }, g, []), G = gather4(g, g.uv, g.pat, g.base); pour(G, r.x, r.N); lay(G, 'aEdge', r.edge); const set = [add(G, m)];
-    if (r.trim) { const t = g.trim, T = gather4(t, t.uv, t.pat, t.base); pour(T, r.trim.x, r.trim.N); set.push(add(T, m)); }
+    const r = settleOne(sk, '|p' + it.shape + (it.sleeve || '') + JSON.stringify(it.form || ''), { ...it, fit: '', cut: '' }, g, []), G = gather4(g, g.uv, g.pat, g.base); pour(G, r.x, r.N); lay(G, 'aEdge', r.edge); photoOn(G, g, it); const set = [add(G, m)];
+    if (r.trim && !it.shotF) { const t = g.trim, T = gather4(t, t.uv, t.pat, t.base); pour(T, r.trim.x, r.trim.N); set.push(add(T, m)); }
     const seen = man.children.filter(c => c.visible && !set.includes(c)); seen.forEach(c => (c.visible = false)); ground.visible = false;
     const shoe = S.cat === 'shoes', yaw = shoe ? -0.95 : -0.3, was = man.rotation.y, y0 = man.position.y, C = new THREE.PerspectiveCamera(18, 1, 0.1, 30); man.rotation.y = yaw; man.position.y = 0; man.updateMatrixWorld();
     const box = new THREE.Box3(), v3 = new THREE.Vector3(); for (let i = 0; i < r.x.length; i += 3) box.expandByPoint(v3.set(r.x[i], r.x[i + 1], r.x[i + 2]).applyMatrix4(man.matrixWorld)); const c = box.getCenter(new THREE.Vector3()), z = box.getSize(new THREE.Vector3());
@@ -430,7 +450,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   canvas.addEventListener('wheel', e => { e.preventDefault(); go.zoom -= e.deltaY * 0.0012; lim(); wake(); }, { passive: false });
   const near = a => { const t = Math.PI * 2; return a + Math.round((go.yaw - a) / t) * t; };
   return {
-    show, wear, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, get last() { return last; },
+    garment, show, wear, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, get last() { return last; },
     // for checking, cm: length of cloth going round a worn garment at a level, its outline, and the girth of the body there
     girth(shape, level) {
       const o = worn.find(o => o.userData.shape === shape)?.userData; if (!o) return null; const { x, g } = o, y = (last.m.levels[level] - last.m.floor) * last.m.scale / 100, use = v => g.main[v] !== 1 && g.main[v] !== 2; let run = 0;

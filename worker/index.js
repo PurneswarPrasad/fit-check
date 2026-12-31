@@ -22,7 +22,7 @@ async function open(req, db, user) { const t = secret(32); await db.prepare('INS
 async function who(req, db) { const t = token(req); return t ? db.prepare('SELECT u.id, u.name, u.owner, u.rev FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?').bind(await sha(t), now()).first() : null; }
 async function drop(env, keys) { for (let i = 0; i < keys.length; i += 500) await env.PHOTOS.delete(keys.slice(i, i + 500)); for (let i = 0; i < keys.length; i += 50) await env.DB.batch(keys.slice(i, i + 50).map(k => env.DB.prepare('DELETE FROM photos WHERE key = ?').bind(k))); }
 const left = async (env, u) => { const r = await env.DB.prepare('SELECT COALESCE(SUM(looks), 0) AS everyone, COALESCE(SUM(CASE WHEN user = ?1 THEN looks END), 0) AS mine FROM usage WHERE day = ?2').bind(u.id, today()).first(); return Math.max(0, Math.min(env.PHOTOS_PER_PERSON_PER_DAY - r.mine, env.PHOTOS_PER_DAY - r.everyone)); };
-const ITEM = /^[a-z0-9-]{8,40}$/, KINDS = ['front', 'back', 'cut', 'cloth', 'print'];
+const ITEM = /^[a-z0-9-]{8,40}$/, KINDS = ['front', 'back', 'cut', 'cloth', 'print', 'wear', 'wearback'];
 
 const routes = {
   // An invitation link makes one account, or sets a new password for the person it was made for
@@ -58,11 +58,11 @@ const routes = {
   'DELETE photo': async (req, env, u, [item, kind]) => { need(u); if (!ITEM.test(item) || (kind && !KINDS.includes(kind))) throw new No(404, 'Not found.'); await drop(env, kind ? [`${u.id}/${item}/${kind}`] : KINDS.map(k => `${u.id}/${item}/${k}`)); return json({ ok: true }); },
   'POST look': async (req, env, u) => {
     need(u); if (!(await left(env, u))) throw new No(429, 'Today’s limit for reading photos has been reached. You can fill in the details yourself, or try again tomorrow.');
-    const n = +req.headers.get('content-length') || 0; if (n > 2_500_000) throw new No(413, 'That photo is too large.'); const f = await req.formData().catch(() => { throw new No(400, 'That could not be read.'); }), files = [f.get('front'), f.get('back')].filter(x => x && typeof x !== 'string'), w = +f.get('w'), h = +f.get('h'); if (!files.length || !(w > 50 && w < 2000 && h > 50 && h < 2000)) throw new No(400, 'That could not be read.');
+    const n = +req.headers.get('content-length') || 0; if (n > 2_500_000) throw new No(413, 'That photo is too large.'); const f = await req.formData().catch(() => { throw new No(400, 'That could not be read.'); }), files = [f.get('front'), f.get('back')].filter(x => x && typeof x !== 'string'), w = +f.get('w'), h = +f.get('h'), w2 = +f.get('w2') || 0, h2 = +f.get('h2') || 0; if (!files.length || !(w > 50 && w < 2000 && h > 50 && h < 2000 && w2 >= 0 && w2 < 2000 && h2 >= 0 && h2 < 2000)) throw new No(400, 'That could not be read.');
     const bufs = await Promise.all(files.map(x => x.arrayBuffer())); if (bufs.some(b => b.byteLength > 1_200_000 || kindOf(b) !== 'image/jpeg')) throw new No(415, 'That is not a photo this app can read.');
     // counted and checked in one step, so many photos sent at once cannot slip past the limit
     const c = await env.DB.prepare('INSERT INTO usage (day, user, looks) SELECT ?1, ?2, 1 WHERE (SELECT COALESCE(SUM(looks), 0) FROM usage WHERE day = ?1) < ?3 AND (SELECT COALESCE(SUM(looks), 0) FROM usage WHERE day = ?1 AND user = ?2) < ?4 ON CONFLICT(day, user) DO UPDATE SET looks = looks + 1').bind(today(), u.id, +env.PHOTOS_PER_DAY, +env.PHOTOS_PER_PERSON_PER_DAY).run(); if (!c.meta.changes) throw new No(429, 'Today’s limit for reading photos has been reached. You can fill in the details yourself.');
-    const found = await look(env, bufs.map(b => Buffer.from(b).toString('base64')), w, h); if (!found) throw new No(502, 'The photo could not be read just now. You can fill in the details yourself, or try again in a minute.'); return json({ found, left: await left(env, u) });
+    const found = await look(env, bufs.map(b => Buffer.from(b).toString('base64')), w, h, w2, h2); if (!found) throw new No(502, 'The photo could not be read just now. You can fill in the details yourself, or try again in a minute.'); return json({ found, left: await left(env, u) });
   },
   'DELETE account': async (req, env, u) => { need(u); const all = await env.DB.prepare('SELECT key FROM photos WHERE user = ?').bind(u.id).all(), stray = await env.PHOTOS.list({ prefix: u.id + '/' }); await drop(env, [...new Set([...all.results.map(p => p.key), ...stray.objects.map(o => o.key)])]); const D = q => env.DB.prepare(q).bind(u.id);
     // the owner keeps the account, so the app is not left without one
