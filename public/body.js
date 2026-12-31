@@ -21,6 +21,16 @@ export function openProxy({ head, at }) {
   return p;
 }
 
+// Two more shape controls, worked out from the mesh. At full strength one takes 3 cm off the front of the belly, the other draws the sides of the waist in by a tenth.
+function bell(pos, mid, half, move) {
+  const idx = [], d = [];
+  for (let v = 0; v < N_BODY; v++) {
+    const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2]; if (Math.abs(y - mid) > half || Math.abs(x) > 2.4) continue;
+    const m = move(x, z, Math.cos((y - mid) / half * Math.PI / 2) ** 2); if (Math.abs(m[0]) + Math.abs(m[1]) > 0.0005) { idx.push(v); d.push([m[0], 0, m[1]]); }
+  }
+  return { idx: Uint16Array.from(idx), n: idx.length, v: Int16Array.from([0, 1, 2].flatMap(k => d.map(p => Math.round(p[k] * 1000)))) };
+}
+
 export function openBody({ head, at }) {
   const A = {};
   for (const k in head.arrays) A[k] = at(...head.arrays[k]);
@@ -31,6 +41,7 @@ export function openBody({ head, at }) {
     for (let i = 0, s = 0; i < n; i++) idx[i] = s += d[i];
     T[k] = { idx, v: at('i2', vo, n * 3), n };
   }
+  T['belly-flat'] = bell(A.pos, 1.5, 2.2, (x, z, q) => [0, -0.3 * q * step01(-0.2, 0.8, z)]); T['waist-in'] = bell(A.pos, 2.1, 1.7, (x, z, q) => [-0.1 * x * q, 0]);
   const N = A.pos.length / 3;
   const bones = head.bones, bi = {};
   bones.forEach((b, i) => (bi[b.name] = i));
@@ -88,13 +99,13 @@ export function morphWeights(s) {
   add('female-young-averagecup-maxfirmness', s.female * 0.5);
   add('mouth-angles-up', 0.35); add('head-age-decr', 0.35);
   for (const k in s.tweaks) {
-    const x = s.tweaks[k];
+    const x = s.tweaks[k]; if (!x) continue;
     const [dn, up] = PAIRS[k] || [k + '-decr', k + '-incr'];
     if (x < 0) add(dn, -x); else add(up, x);
   }
   return w;
 }
-const PAIRS = { cup: ['female-young-mincup-averagefirmness', 'female-young-maxcup-averagefirmness'] };
+const PAIRS = { 'belly-flat': ['belly-flat', 'belly-flat'], 'waist-in': ['waist-in', 'waist-in'], cup: ['female-young-mincup-averagefirmness', 'female-young-maxcup-averagefirmness'] };
 
 export function morph(B, weights, out = new Float32Array(B.A.pos.length)) {
   out.set(B.A.pos);
@@ -194,16 +205,21 @@ const WANT = [['weight', 0.22], ['chest', 1.6], ['waist', 1.6], ['hips', 1.6], [
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
+// Where men's and women's bodies differ beyond their tape sizes, so that the same sizes still give two different figures. [man, woman]
+const SEX = { shoulder: [-0.15, -0.3], vshape: [0.3, 0], seat: [-0.4, 0.2], neck: [0.5, -0.4], upperarm: [0.3, -0.4], thigh: [0, -0.2], slim: [0, -0.4], cup: [0, 0.9], belly: [1.2, 0.8], waist: [0, 1.2], muscle: [0.15, 0] };
+
 function spec(p, x) {
-  const [w, bust, waist, hips, sh, legs, arms] = x, f = p.female;
+  const [w, bust, waist, hips, sh, legs, arms] = x, f = p.female, own = k => SEX[k][0] * (1 - f) + SEX[k][1] * f;
   const flat = clamp(w, -0.25, 1.6);
   return {
-    female: f, muscle: p.muscle, weight: flat, face: p.face,
+    female: f, muscle: Math.min(1, p.muscle + own('muscle')), weight: flat, face: p.face,
     height: clamp((p.height - (f * 163 + (1 - f) * 176)) / 28, -1, 1),
     tweaks: {
       'bust-circ': bust, 'underbust-circ': bust * (1 - 0.75 * f), 'waist-circ': waist, 'hips-circ': hips,
-      'shoulder-dist': sh, 'upperleg-height': legs, 'lowerleg-height': legs, 'upperarm-length': arms, 'lowerarm-length': arms,
-      'thigh-circ': clamp(hips * 0.35, -1, 1), 'upperarm-circ': clamp(bust * 0.2, -1, 1), 'stomach-tone': clamp(p.muscle * 1.4 - 0.4, -0.3, 1) * 0.8, cup: f * clamp(0.3 + bust * 0.45, -0.6, 1.4),
+      'shoulder-dist': sh + own('shoulder'), 'upperleg-height': legs, 'lowerleg-height': legs, 'upperarm-length': arms, 'lowerarm-length': arms,
+      'thigh-circ': clamp(hips * 0.35 + own('thigh'), -1, 1), 'upperarm-circ': clamp(bust * 0.2 + own('upperarm'), -1, 1), 'stomach-tone': clamp(p.muscle * 1.4 - 0.1, -0.3, 1) * 0.8, cup: f * clamp(own('cup') + bust * 0.45, -0.6, 1.4),
+      'torso-vshape': own('vshape'), 'buttocks-volume': own('seat'), 'neck-circ': own('neck'), 'calf-circ': own('slim'), 'wrist-circ': own('slim'),
+      'waist-in': own('waist'), 'belly-flat': own('belly') * clamp(1.6 - flat, 0, 1) * clamp(p.muscle * 2, 0, 1), // softer and heavier bodies keep their belly
     },
   };
 }
@@ -219,12 +235,12 @@ function solve(J, r) {
   return A.map((row, i) => row[n] / row[i]);
 }
 
-// p: {female, muscle, face, height, weight, chest, waist, hips, shoulder?, inseam?, arm?} in cm and kg
+// p: {female, muscle, face, height, weight, chest, waist, hips, shoulder?, inseam?, arm?} in cm and kg. soft: which of the sizes are only estimates, and give way to the others
 export function fit(B, p, start) {
   const x = start ? [...start] : [clamp(0.5 + (p.weight / (p.height / 100) ** 2 - 22) / 26, 0, 1.3), 0, 0, 0, 0, 0, 0];
   const P = new Float32Array(B.A.pos.length);
   const run = x => measure(B, morph(B, morphWeights(spec(p, x)), P), p.height);
-  const active = [0, 1, 2, 3], goals = WANT.filter(([k]) => p[k]);
+  const active = [0, 1, 2, 3], goals = WANT.filter(([k]) => p[k]).map(([k, w]) => [k, p.soft?.includes(k) ? w * 0.4 : w]);
   if (p.shoulder) active.push(4); if (p.inseam) active.push(5); if (p.arm) active.push(6);
   const residual = (m, x) => [
     ...goals.map(([k, w]) => w * (m[k] / p[k] - 1)),
@@ -397,16 +413,17 @@ export function underFaces(B) {
     return step01(0.12, 0.4, bodyCut[v]) * Math.max(front, 0.7 * step01(4.3, 4.9, y) * step01(2.2, 1.6, x));
   }) });
 }
-export function growUnder(B, P, thick) {
+export function growUnder(B, P, thick, female = 0) {
   const U = underFaces(B), n = normals(P, B.A.faces), m = U.verts.length, body = new Float32Array(m * 3), nn = new Float32Array(m * 3), q = new Float32Array(m * 3);
   U.verts.forEach((v, i) => { for (let k = 0; k < 3; k++) { body[i * 3 + k] = P[v * 3 + k]; nn[i * 3 + k] = n[v * 3 + k]; } });
   // small details that fabric hides: replace them with the smooth surface stretched across their rim
-  U.zone ??= (() => { const c = [0, 1, 2].map(k => B.A.pos[B.joints['breast.L____tail'][0] * 3 + k]), out = []; U.verts.forEach((_, i) => { const x = Math.abs(U.base[i * 3]), y = U.base[i * 3 + 1], z = U.base[i * 3 + 2]; if (Math.hypot(x - c[0], y - c[1], z - c[2]) < 0.7 || (z > 0.3 && Math.hypot(x, (y - 1.75) * 0.7) < 0.34)) out.push(i); }); return out; })();
+  U.zone ??= (() => { const c = [0, 1, 2].map(k => B.A.pos[B.joints['breast.L____tail'][0] * 3 + k]), out = []; U.verts.forEach((_, i) => { const x = Math.abs(U.base[i * 3]), y = U.base[i * 3 + 1], z = U.base[i * 3 + 2]; if (Math.hypot(x - c[0], y - c[1], z - c[2]) < 0.45 || (z > 0.3 && Math.hypot(x, (y - 1.75) * 0.7) < 0.34)) out.push(i); }); return out; })();
   for (let it = 0; it < 260; it++) for (const i of U.zone) for (let k = 0; k < 3; k++) { let t = 0; const a = U.nb[i]; for (const j of a) t += body[j * 3 + k]; body[i * 3 + k] += (t / a.length - body[i * 3 + k]) * 1.5; }
-  // the cloth rests on a softened version of the body, so it bridges small dips and points as fabric does
+  // the cloth rests on a softened version of the body, so it bridges small dips and points as fabric does.
+  // Every other pass gives back most of what a woman's bust would lose, so its shape stays while the points go.
   for (let it = 0; it < 30; it++) {
     const s = body.slice();
-    for (let i = 0; i < m; i++) { const a = U.nb[i]; if (a.length < 4) continue; for (let k = 0; k < 3; k++) { let t = 0; for (const j of a) t += s[j * 3 + k]; body[i * 3 + k] += (t / a.length - s[i * 3 + k]) * 0.6 * U.soft[i]; } }
+    for (let i = 0; i < m; i++) { const a = U.nb[i]; if (a.length < 4) continue; for (let k = 0; k < 3; k++) { let t = 0; for (const j of a) t += s[j * 3 + k]; body[i * 3 + k] += (t / a.length - s[i * 3 + k]) * (it % 2 ? 0.6 - 1.05 * female : 0.6) * U.soft[i]; } }
   }
   const sn = normals(body, U.faces);
   U.free ??= U.verts.map((_, i) => step01(0.12, 0.45, U.cut[i]));
