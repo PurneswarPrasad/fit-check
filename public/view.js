@@ -57,7 +57,7 @@ function setBase(g, base, cut) {
   g.setAttribute('aBase', new THREE.BufferAttribute(a, 3));
 }
 
-export async function createFigure(canvas, { base = 'data/', onProgress = () => {} } = {}) {
+export async function createFigure(canvas, { base = 'data/', onProgress = () => {}, front = -0.35 } = {}) {
   const R = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.NeutralToneMapping; R.toneMappingExposure = 0.92;
   R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -424,11 +424,11 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   }
 
   /* camera and turntable */
-  const v = { yaw: -0.35, zoom: 0, pan: 0 }, go = { ...v }, home = { yaw: -0.35, zoom: 0, pan: 0 }; let inset = 0, raf = 0, W = 1, H = 1, spin = 0;
+  const v = { yaw: front, zoom: 0, pan: 0 }, go = { ...v }, home = { ...v }; let inset = 0, raf = 0, W = 1, H = 1, spin = 0, foot = 74, lap = null; // foot: room kept below the feet for the buttons, px. lap: one slow turn all the way round
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   function place() {
     const h = last?.height || 1.7, z = v.zoom, tall = H / W, span = THREE.MathUtils.lerp(h * 1.13, 0.42, z), need = Math.max(span, THREE.MathUtils.lerp(0.95, 0.36, z) * tall);
-    const bar = Math.min(0.3, 74 / H) * (1 - z), d = need / (1 - bar) / 2 / Math.tan(cam.fov * Math.PI / 360), y = THREE.MathUtils.lerp(h * 0.49, h * 0.925, z) - v.pan * h * 0.86 * z - need / (1 - bar) * bar / 2;
+    const bar = Math.min(0.3, foot / H) * (1 - z), d = need / (1 - bar) / 2 / Math.tan(cam.fov * Math.PI / 360), y = THREE.MathUtils.lerp(h * 0.49, h * 0.925, z) - v.pan * h * 0.86 * z - need / (1 - bar) * bar / 2;
     cam.position.set(0, y + d * 0.03, d); cam.lookAt(0, y, 0); man.rotation.y = v.yaw; cam.updateMatrixWorld();
     keyView.value.copy(key.position).sub(key.target.position).normalize().transformDirection(cam.matrixWorldInverse);
   }
@@ -439,15 +439,16 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   function frame() {
     raf = 0; const k = calm.matches ? 1 : 0.16; let moving = false;
     if (spin && !dragging) { go.yaw += spin; spin *= 0.94; if (Math.abs(spin) < 0.0005) spin = 0; moving = true; }
+    if (lap) { const now = performance.now(), a = Math.min(lap.left, Math.min(100, now - lap.t) / 6000 * Math.PI * 2); lap.t = now; lap.left -= a; go.yaw += a; v.yaw += a; if (lap.left <= 0) lap = null; moving = true; }
     for (const n in v) { const dv = go[n] - v[n]; if (Math.abs(dv) > 0.0004) { v[n] += dv * k; moving = true; } else v[n] = go[n]; }
     place(); R.render(scene, cam); onFrame(v); if (moving || dragging) wake();
   }
   function wake() { raf ||= requestAnimationFrame(frame); }
-  function size() { const r = canvas.getBoundingClientRect(); if (!r.width || !r.height) return; W = r.width; H = r.height; R.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); R.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); wake(); }
+  function size() { const r = canvas.getBoundingClientRect(); if (!r.width || !r.height) return; W = r.width; H = r.height; R.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); R.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); cancelAnimationFrame(raf); frame(); } // drawn at once: a resized canvas is blank until then
   const ro = new ResizeObserver(size); ro.observe(canvas);
   const lim = () => { go.zoom = Math.min(1, Math.max(0, go.zoom)); go.pan = Math.min(1, Math.max(-0.05, go.pan)); };
   let dragging = false, pinch = 0; const pts = new Map();
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); dragging = true; spin = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); dragging = true; spin = 0; lap = null; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) go.zoom += (d - pinch) / 260; pinch = d; }
@@ -459,7 +460,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   canvas.addEventListener('wheel', e => { e.preventDefault(); go.zoom -= e.deltaY * 0.0012; lim(); wake(); }, { passive: false });
   const near = a => { const t = Math.PI * 2; return a + Math.round((go.yaw - a) / t) * t; };
   return {
-    garment, show, wear, body: B, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, get last() { return last; },
+    garment, show, wear, body: B, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, set foot(px) { if (foot !== px) { foot = px; wake(); } }, get last() { return last; },
     // for checking, cm: length of cloth going round a worn garment at a level, its outline, and the girth of the body there
     girth(shape, level) {
       const o = worn.find(o => o.userData.shape === shape)?.userData; if (!o) return null; const { x, g } = o, y = (last.m.levels[level] - last.m.floor) * last.m.scale / 100, use = v => g.main[v] !== 1 && g.main[v] !== 2; let run = 0;
@@ -467,9 +468,10 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
       const w = skinNow.w, link = [], kind = []; for (let f = 0; f < B.A.faces.length; f += 4) for (let k = 0; k < 4; k++) { const a = B.A.faces[f + k], b = B.A.faces[f + (k + 1) % 4]; if (a < 13380 && b < 13380) { link.push(a, b); kind.push(0); } } const bm = skinNow.surf.main;
       return [run * 100, around(x, g.link, g.kind, use, y) * 100, around(w, link, kind, v => bm[v] !== 1 && bm[v] !== 2, y) * 100].map(Math.round);
     },
-    turn(a) { spin = 0; go.yaw += a; wake(); }, face(a) { spin = 0; go.yaw = near(a); wake(); },
+    turn(a) { spin = 0; lap = null; go.yaw += a; wake(); }, face(a) { spin = 0; lap = null; go.yaw = near(a); wake(); },
     zoom(d) { go.zoom += d; lim(); if (!go.zoom) go.pan = 0; wake(); }, look(z, pan = 0) { go.zoom = z; go.pan = pan; wake(); },
-    reset() { spin = 0; Object.assign(go, home, { yaw: near(home.yaw) }); wake(); },
+    get lapping() { return !!lap; }, lap() { spin = 0; if (lap) lap = null; else if (calm.matches) go.yaw += Math.PI / 2; else lap = { left: Math.PI * 2, t: performance.now() }; wake(); },
+    reset() { spin = 0; lap = null; Object.assign(go, home, { yaw: near(home.yaw) }); wake(); },
     snap() { Object.assign(v, go); spin = 0; place(); R.render(scene, cam); onFrame(v); },
   };
 }
