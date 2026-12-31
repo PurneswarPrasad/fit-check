@@ -64,6 +64,7 @@ dl{display:grid;grid-template-columns:1fr auto auto;margin:0 0 8px}dl>*{border-b
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px dashed var(--line);border-radius:16px;min-height:150px;padding:14px;text-align:center;cursor:pointer;position:relative;overflow:hidden;background:var(--fill)}
+.seg.worn{margin:8px 0 14px}.seg.worn button{padding:0 12px}.drop+.drop{margin-top:12px}.drop small{display:block;color:var(--soft);font-weight:400;margin-top:2px}.drop span{font-weight:600}.faces canvas{width:100%;border-radius:10px;display:block}
 .drop:hover{border-color:var(--act)}.drop:focus-within{outline:3px solid var(--act);outline-offset:2px}.drop input{position:absolute;opacity:0;inset:0;cursor:pointer;font-size:0}.drop b{font-weight:600}.drop img{max-height:210px;max-width:100%;border-radius:10px}
 .shots{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 14px}.shots figure{margin:0;font-size:14px;color:var(--soft);text-align:center}.shots img{width:100%;aspect-ratio:1;object-fit:contain;background:light-dark(#eceae6,#56555b);border-radius:14px;display:block;margin-bottom:4px}
 .guess{font-size:13px;color:var(--warn)}.form label{display:block;margin:0 0 14px}.form label>span{display:block;font-weight:500;margin-bottom:5px}.form input{width:100%;height:48px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:inherit;font:400 16px var(--f);padding:0 14px}

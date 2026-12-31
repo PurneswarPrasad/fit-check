@@ -3,11 +3,14 @@
 See your own clothes on a 3D figure with your proportions.
 
 1. Answer a few short questions and get a realistic 3D figure you can turn all the way round.
-2. Take a photo of a garment. The garment is cut out of it, even when someone is wearing it, and Claude finds the type, colours, pattern, fabric and other details. You check and correct them.
-3. The garment on the figure is your photo itself, with its own print, stitching and buttons, laid over a 3D shape. Move points on the photo if the match is off.
-4. Tap clothes to put them on, and try them in other sizes and fits.
+2. If you like, add a selfie and the figure gets your face: its shape, skin, brows, facial hair and marks. After that you can also add a full-length photo, and the figure gets your proportions. Both are optional, and you can type or change any size yourself.
+3. Take a photo of a garment. The garment is cut out of it, even when someone is wearing it, and Claude finds the type, colours, pattern, fabric and other details. You check and correct them.
+4. The garment on the figure is your photo itself, with its own print, stitching and buttons, laid over a 3D shape. Move points on the photo if the match is off.
+5. Tap clothes to put them on, and try them in other sizes and fits.
 
 One photo cannot show everything. Without a photo of the back, the back is an estimate in the same cloth, and so are the sides and any part hidden by hair, hands or folds. The 3D shape is the closest ready-made one, changed to match the length, width and sleeves in the photo. Shoes and hats are drawn in their colour only.
+
+The face is a close likeness, not a scan. Hair is the closest ready-made style, and the back and sides of the head are estimates. In a full-length photo, shoulders, arms and legs can be measured, but loose clothes hide the rest, so weight, chest, waist and hips are then marked as estimates.
 
 Fit Check shows how clothes look. It does not tell you whether a garment will fit.
 
@@ -96,6 +99,7 @@ These are under `vars` in `wrangler.jsonc`:
 - Only invited people can create an account. Each person sees only their own figure, clothes and photos.
 - Photos are made smaller in the browser before they are sent, which also removes hidden data such as where they were taken.
 - Photos of clothes go to Claude, made by Anthropic. If Claude is not available they go to Gemini. On Gemini's free plan, Google may use them to improve its products, and people may review them. The app says this before anyone joins. Google requires its paid plan for apps offered to people in the EEA, the UK or Switzerland.
+- Selfies and full-length photos never leave the device. The browser does all the work, and no AI service sees them. Only the finished face (its shape and a flat picture of the skin) and the sizes are kept, in the person's private account. **Remove my likeness** deletes them, and so does deleting everything.
 - Cutting the garment out and placing it on the figure happen in the browser. The finished picture is stored with the other photos of that item.
 - Anyone can delete a photo, an item or everything they have stored.
 
@@ -106,6 +110,9 @@ These are under `vars` in `wrangler.jsonc`:
 | `public/` | Everything that runs in the browser |
 | `public/app.js` | The screens |
 | `public/view.js`, `body.js`, `cloth.js`, `sizes.js`, `garments.js` | The 3D figure, its proportions, how clothes hang, sizes, and the ready-made shapes |
+| `public/you.js` | Turning a selfie and a full-length photo into the figure's face and proportions |
+| `public/likeness.js` | Finding the face, reshaping the figure's head to it, and laying the photo's skin on it |
+| `public/stature.js` | Reading proportions from a full-length photo |
 | `public/photo.js` | Cutting a garment out of its photo and lifting its cloth and print |
 | `public/real.js`, `fit.js` | Placing the photo on the 3D shape: following the garment's outline, matching it to the shape, and changing the shape's length, width and sleeves |
 | `public/lib/vision/`, `public/data/clothes.tflite` | Finding only the clothes when someone is wearing them. This runs in the browser, so it costs nothing and sends nothing |
