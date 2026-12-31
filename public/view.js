@@ -159,7 +159,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   let state = null, last = null;
   const drape = slot => { const q = parts[slot]; if (!q || !last) return; const w = last.put(attach(B, last.rest, q.p), q.p.wi, q.p.wv); pour(q.g, w, normals(w, q.p.fv)); if (slot === 'hair') tuck(); };
   // hair under a hat's crown is not drawn
-  let hatOn = false; const hatLine = (y, z) => y > BRIM[0] + BRIM[1] * z ? 1 : 0;
+  let hatOn = false, full = false; const hatLine = (y, z) => y > BRIM[0] - (full ? 0.11 : 0) + BRIM[1] * z ? 1 : 0; // fuller hair is cut a little lower, so it does not come through the brim
   function tuck() { const q = parts.hair; ku.hat.value = hatOn ? 1 : 0; if (!q) return; const b = q.p.home ??= attach(B, B.A.pos, q.p), a = new Float32Array(q.g.userData.vi.length); if (hatOn) q.g.userData.vi.forEach((v, i) => (a[i] = hatLine(b[v * 3 + 1], b[v * 3 + 2]))); q.g.setAttribute('aHide', new THREE.BufferAttribute(a, 1)); }
 
   let wide = 0, skinNow = null, poses = new Map(), shown = null;
@@ -398,7 +398,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     const [t] = await Promise.all([tex(`skin_${g}_${dark}.webp`), part('eyes', 'eyes', [eyeMat, corneaMat], 0, false), part('lashes', 'lashes', [lashMat], 3, false), part('brows', person.female > 0.3 ? 'brow001' : 'brow012', [browMat], 3, false),
       tex('eyes.webp').then(x => { if (eyeMat.map !== x) { eyeMat.map = x; eyeMat.needsUpdate = true; } }), tex('lashes.webp').then(x => { lashMat.map = x; }), tex((person.female > 0.3 ? 'brow001' : 'brow012') + '.webp').then(x => { browMat.map = x; })]);
     const hasHair = look.hair && !['none', 'buzz', 'coils', 'afro'].includes(look.hair);
-    if (hasHair) { const ht = await tex(`hair_${look.hair}.webp`); await part('hair', 'hair_' + look.hair, hairMats, 1, true); hairMats.forEach(m => { m.map = ht; m.needsUpdate = true; }); }
+    if (hasHair) { const ht = await tex(`hair_${look.hair.replace('_short', '')}.webp`); full = look.hair.startsWith('curtains'); await part('hair', 'hair_' + look.hair, hairMats, 1, true); hairMats.forEach(m => { m.map = ht; m.needsUpdate = true; }); }
     if (parts.hair) parts.hair.meshes.forEach(m => (m.visible = !!hasHair));
     const mean = { femalelight: '#d9a88b', femaledark: '#6b3f2d', malelight: '#d0a98f', maledark: '#563626' }[g + dark];
     if (skin.map !== t) { skin.map = t; skin.bumpMap = t; skin.needsUpdate = true; }

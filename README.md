@@ -113,6 +113,7 @@ These are under `vars` in `wrangler.jsonc`:
 | `worker/look.js` | Reading a photo with Claude, then Gemini |
 | `migrations/` | The database tables |
 | `tools/` | `npm start` and `npm run owner-link` |
+| `tools/hair/` | Builds the two curtains hairstyles: `node tools/hair/curtains.mjs`, then `python3 tools/hair/strands.py` for the strands |
 | `test/` | `npm test`: accounts, privacy, limits and photo reading, using stand-ins so it costs nothing |
 
 ## Credits

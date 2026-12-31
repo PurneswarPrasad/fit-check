@@ -25,7 +25,7 @@ const EXTRA = {
 const BUILDS = { soft: ['Softer', 0.28], average: ['Average', 0.5], toned: ['Toned', 0.7], muscular: ['Muscular', 0.92] };
 const FACES = [['Face A', [0.34, 0.33, 0.33]], ['Face B', [0.1, 0.1, 0.8]], ['Face C', [0.1, 0.8, 0.1]], ['Face D', [0.8, 0.1, 0.1]]];
 const TONES = ['#f0cdb4', '#e4b795', '#d6a27d', '#c48c66', '#ad7550', '#925d3d', '#784a30', '#5f3a27', '#48291c', '#341d15'];
-const HAIRS = [['short01', 'Textured crop'], ['short02', 'Short, brushed'], ['short04', 'Swept back'], ['culturalibre_hair_02', 'Quiff'], ['short03', 'Side fringe'], ['coils', 'Short coils'], ['afro', 'Afro'], ['toigo_curled_under_bob', 'Bob'], ['toigo_blunt_bob_with_bangs', 'Bob with fringe'], ['long01', 'Long, straight'], ['ponytail01', 'Ponytail'], ['braid01', 'Side braid'], ['elvs_reverse_french_braid_bun', 'Braided bun'], ['buzz', 'Buzz cut'], ['none', 'No hair']];
+const HAIRS = [['short01', 'Textured crop'], ['short02', 'Short, brushed'], ['short04', 'Swept back'], ['culturalibre_hair_02', 'Quiff'], ['short03', 'Side fringe'], ['curtains_short', 'Curtains, short'], ['curtains', 'Curtains, longer'], ['coils', 'Short coils'], ['afro', 'Afro'], ['toigo_curled_under_bob', 'Bob'], ['toigo_blunt_bob_with_bangs', 'Bob with fringe'], ['long01', 'Long, straight'], ['ponytail01', 'Ponytail'], ['braid01', 'Side braid'], ['elvs_reverse_french_braid_bun', 'Braided bun'], ['buzz', 'Buzz cut'], ['none', 'No hair']];
 const HAIRCOL = [['#15100e', 'Black'], ['#2b1b13', 'Dark brown'], ['#4a2e1e', 'Brown'], ['#76492b', 'Chestnut'], ['#8c3f22', 'Auburn'], ['#b8895a', 'Dark blonde'], ['#dcbd8b', 'Light blonde'], ['#8f8d8b', 'Grey'], ['#dedbd6', 'White']];
 const STEPS = ['welcome', 'gender', ...Object.keys(ASK), 'extra', 'look', 'review', 'done'];
 
