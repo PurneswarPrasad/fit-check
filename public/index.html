@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>My wardrobe</title><link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<main>
+  <section class="stage" aria-label="Your figure">
+    <canvas id="figure" tabindex="0" role="img" aria-label="3D figure. Drag to turn it, or use the left and right arrow keys."></canvas>
+    <div id="tags" aria-hidden="true"></div>
+    <p id="load" role="status">Preparing the figure<progress id="bar" max="1" value="0"></progress></p>
+    <p id="sample">Example figure</p>
+    <div class="tools" role="group" aria-label="View">
+      <button id="v-left" aria-label="Turn left"><svg viewBox="0 0 24 24"><path d="M9 7 4 11l5 4M4 11h10a5 5 0 0 1 0 10h-2"/></svg></button>
+      <button id="v-front">Front</button><button id="v-side">Side</button><button id="v-back">Back</button>
+      <button id="v-right" aria-label="Turn right"><svg viewBox="0 0 24 24"><path d="m15 7 5 4-5 4M20 11H10a5 5 0 0 0 0 10h2"/></svg></button>
+      <i></i>
+      <button id="v-out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="v-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <button id="v-face">Face</button><button id="v-reset">Reset</button>
+    </div>
+  </section>
+  <section class="panel"><div id="panel"></div></section>
+</main>
+<script type="module" src="app.js"></script>
+</body></html>

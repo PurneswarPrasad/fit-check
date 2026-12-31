@@ -1,0 +1,110 @@
+# Fit Check
+
+See your own clothes on a 3D figure with your proportions.
+
+1. Answer a few short questions and get a realistic 3D figure you can turn all the way round.
+2. Take a photo of a garment. The background is removed, and Claude finds the type, colours, pattern, fabric and other details. You check and correct them.
+3. Tap clothes to put them on, and try them in other sizes and fits.
+
+Fit Check shows how clothes look. It does not tell you whether a garment will fit.
+
+## Run it on your computer
+
+You need [Node.js 22 or newer](https://nodejs.org). You do not need a Cloudflare account.
+
+```bash
+git clone https://github.com/PurneswarPrasad/fit-check.git
+cd fit-check
+npm install
+npm start
+```
+
+The first time, the terminal prints a link that starts with `http://localhost:8787/#join=`. Open it to create your account. After that, open <http://localhost:8787> and sign in. Press `Ctrl+C` in the terminal to stop.
+
+Your local account and photos stay on your computer, in the `.wrangler` folder. They are separate from the copy online. Deleting that folder deletes them.
+
+### Turn on photo reading
+
+Without keys, you can still add photos and fill in the details yourself. To have the photos read for you, open the `.dev.vars` file that `npm start` made and add your keys:
+
+```
+ANTHROPIC_API_KEY=your key from platform.claude.com
+GEMINI_API_KEY=your key from aistudio.google.com
+```
+
+Then stop the app and run `npm start` again. Git ignores `.dev.vars`, so your keys are not uploaded. Never put them in any other file.
+
+Claude reads each photo. Gemini is used only when Claude cannot, for example when the credit runs out. One key is enough. With Claude Sonnet, expect to pay roughly 1 to 2 US cents a photo.
+
+### Common problems
+
+| What you see | What to do |
+|---|---|
+| `Address already in use` | Another program uses the port. Run `PORT=8790 npm start`. On Windows PowerShell: `$env:PORT=8790; npm start` |
+| Lost the first link, or forgot your password | Run `npm run owner-link` and open the link it prints |
+| "The photo could not be read just now" | The terminal shows the reason, such as a wrong key or no credit |
+| It does not open on your phone | The local copy works only on the same computer. Use the online copy on your phone |
+
+## Put it online with Cloudflare
+
+This uses Cloudflare Workers, D1 (accounts and wardrobes) and R2 (photos). The free plans are enough for a small group. R2 asks for a payment card even on the free plan.
+
+```bash
+npx wrangler login
+npx wrangler r2 bucket create fit-check-photos
+npx wrangler d1 create fit-check
+```
+
+The last command prints a `database_id`. Put it in `wrangler.jsonc` in place of the one there. It is not a secret. Changing it gives your local copy a new, empty database.
+
+```bash
+npx wrangler d1 migrations apply fit-check --remote
+npx wrangler deploy
+npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put GEMINI_API_KEY
+```
+
+The last two ask you to paste each key. `deploy` prints the address of your app. Make your owner account with that address:
+
+```bash
+npm run owner-link -- --remote https://fit-check.YOUR-NAME.workers.dev
+```
+
+To invite someone, sign in, then choose **People and invitations** at the bottom of the wardrobe. To update the app later, run `npx wrangler deploy` again.
+
+## Settings
+
+These are under `vars` in `wrangler.jsonc`:
+
+| Setting | Now | What it does |
+|---|---|---|
+| `CLAUDE_MODEL` | `claude-sonnet-5-6` | The Claude model that reads photos. `claude-haiku-5-5` costs less |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | The model used when Claude is not available |
+| `PHOTOS_PER_PERSON_PER_DAY` | `15` | How many photos one person can have read in a day |
+| `PHOTOS_PER_DAY` | `60` | The same limit for everyone together, which caps what you spend |
+| `ITEMS_PER_PERSON` | `300` | How many of their own items one person can keep |
+
+## Privacy
+
+- Only invited people can create an account. Each person sees only their own figure, clothes and photos.
+- Photos are made smaller in the browser before they are sent, which also removes hidden data such as where they were taken.
+- Photos of clothes go to Claude, made by Anthropic. If Claude is not available they go to Gemini. On Gemini's free plan, Google may use them to improve its products, and people may review them. The app says this before anyone joins. Google requires its paid plan for apps offered to people in the EEA, the UK or Switzerland.
+- Anyone can delete a photo, an item or everything they have stored.
+
+## How the code is laid out
+
+| Path | What it holds |
+|---|---|
+| `public/` | Everything that runs in the browser |
+| `public/app.js` | The screens |
+| `public/view.js`, `body.js`, `cloth.js`, `sizes.js`, `garments.js` | The 3D figure, its proportions, how clothes hang, sizes, and the ready-made shapes |
+| `public/photo.js` | Cutting a garment out of its photo and lifting its cloth and print |
+| `worker/index.js` | Accounts, wardrobes and photo storage |
+| `worker/look.js` | Reading a photo with Claude, then Gemini |
+| `migrations/` | The database tables |
+| `tools/` | `npm start` and `npm run owner-link` |
+| `test/` | `npm test`: accounts, privacy, limits and photo reading, using stand-ins so it costs nothing |
+
+## Credits
+
+The body, clothes shapes and other parts come from free and open sources, listed with their licences in [`public/CREDITS.txt`](public/CREDITS.txt).

@@ -1,0 +1,342 @@
+// Steps, questions and saving. Everything is kept in cm and kg; inches and pounds are only for display.
+import { createFigure } from './view.js';
+import { SLEEVED, SLEEVES, sleeveOf, SHAPES, CATS, PATTERNS, SAMPLES, clash } from './garments.js';
+import { api, keyFrom } from './api.js';
+import * as photo from './photo.js';
+import { LETTERS, CHARTS, CUTS, sizable } from './sizes.js';
+
+const $ = id => document.getElementById(id);
+const GENDERS = { woman: ['Woman', 1], man: ['Man', 0], neutral: ['Gender-neutral', 0.5] };
+const TYPICAL = { woman: [163, 62], man: [176, 77], neutral: [170, 68] };
+const ASK = {
+  height: { t: 'How tall are you?', how: 'Stand barefoot against a wall and mark the top of your head.', min: 100, max: 230, usual: [135, 208] },
+  weight: { t: 'What do you weigh?', how: 'Your usual weight is fine. It shapes the arms, legs and face.', min: 25, max: 250, usual: [35, 180] },
+  chest: { t: 'Chest or bust', how: 'Wrap the tape around the fullest part, under your arms, keeping it level.', min: 45, max: 200, usual: [66, 160] },
+  waist: { t: 'Waist', how: 'Measure around the narrowest part, just above your belly button, without pulling tight.', min: 40, max: 200, usual: [50, 160] },
+  hips: { t: 'Hips', how: 'Feet together, measure around the widest part of your seat.', min: 45, max: 210, usual: [68, 165] },
+};
+const EXTRA = {
+  shoulder: { t: 'Shoulder width', how: 'Across the back, from one shoulder edge to the other.', min: 26, max: 70 },
+  inseam: { t: 'Inseam', how: 'From the crotch down the inside of the leg to the floor.', min: 40, max: 120 },
+  arm: { t: 'Arm length', how: 'From the shoulder edge to the wrist bone.', min: 35, max: 90 },
+};
+const BUILDS = { soft: ['Softer', 0.28], average: ['Average', 0.5], toned: ['Toned', 0.7], muscular: ['Muscular', 0.92] };
+const FACES = [['Face A', [0.34, 0.33, 0.33]], ['Face B', [0.1, 0.1, 0.8]], ['Face C', [0.1, 0.8, 0.1]], ['Face D', [0.8, 0.1, 0.1]]];
+const TONES = ['#f0cdb4', '#e4b795', '#d6a27d', '#c48c66', '#ad7550', '#925d3d', '#784a30', '#5f3a27', '#48291c', '#341d15'];
+const HAIRS = [['short01', 'Textured crop'], ['short02', 'Short, brushed'], ['short04', 'Swept back'], ['culturalibre_hair_02', 'Quiff'], ['short03', 'Side fringe'], ['coils', 'Short coils'], ['afro', 'Afro'], ['toigo_curled_under_bob', 'Bob'], ['toigo_blunt_bob_with_bangs', 'Bob with fringe'], ['long01', 'Long, straight'], ['ponytail01', 'Ponytail'], ['braid01', 'Side braid'], ['elvs_reverse_french_braid_bun', 'Braided bun'], ['buzz', 'Buzz cut'], ['none', 'No hair']];
+const HAIRCOL = [['#15100e', 'Black'], ['#2b1b13', 'Dark brown'], ['#4a2e1e', 'Brown'], ['#76492b', 'Chestnut'], ['#8c3f22', 'Auburn'], ['#b8895a', 'Dark blonde'], ['#dcbd8b', 'Light blonde'], ['#8f8d8b', 'Grey'], ['#dedbd6', 'White']];
+const STEPS = ['welcome', 'gender', ...Object.keys(ASK), 'extra', 'look', 'review', 'done'];
+
+const fresh = () => ({ step: 'welcome', consent: false, unit: 'metric', gender: null, body: {}, build: 'average', face: 0, tone: TONES[2], hair: null, hairColor: HAIRCOL[1][0], confirmed: false, items: null, on: [] });
+let S = fresh(), fig = null, timer = 0, back = null, canSave = true;
+
+// Everything is saved to the person's own account, a moment after each change.
+const A = { user: null, rev: 0, left: 0, saving: null, dirty: false }; let saver = 0;
+const save = () => { if (!A.user) return; A.dirty = true; clearTimeout(saver); saver = setTimeout(push, 700); };
+async function push() {
+  if (A.saving || !A.dirty || !A.user) return A.saving; A.dirty = false; clearTimeout(saver);
+  A.saving = api('PUT', 'state', { rev: A.rev, state: S }).then(r => { A.rev = r.rev; canSave = true; }).catch(async e => {
+    if (e.status === 409) { const m = await api('GET', 'me').catch(() => null); if (m?.user) { enter(m); W.edit = null; W.note = 'This wardrobe was changed on another device, so the newest version was loaded.'; draw(true); refresh(); } }
+    else if (e.status === 401) { A.user = null; S = fresh(); draw(true); refresh(); } else { canSave = false; A.dirty = true; saver = setTimeout(push, 8000); const n = $('note'); if (n) n.textContent = 'Not saved yet: ' + e.message; } });
+  await A.saving; A.saving = null; if (A.dirty && canSave) return push();
+}
+addEventListener('visibilitychange', () => { if (document.hidden) push(); }); addEventListener('beforeunload', e => { if (A.dirty || A.saving) { push(); e.preventDefault(); } });
+function enter(m) { A.user = m.user; A.rev = m.rev; A.left = m.left; S = { ...fresh(), ...m.state, consent: true }; if (S.step === 'welcome') S.step = 'gender'; }
+
+/* units */
+const imp = () => S.unit === 'imperial', unitOf = k => (k === 'weight' ? (imp() ? 'lb' : 'kg') : imp() ? 'in' : 'cm');
+const out = (k, v) => (imp() ? v / (k === 'weight' ? 0.45359237 : 2.54) : v), inn = (k, v) => (imp() ? v * (k === 'weight' ? 0.45359237 : 2.54) : v);
+const r1 = v => String(Math.round(v * 10) / 10);
+const say = (k, v) => (k === 'height' && imp() ? (i => `${Math.floor(i / 12)} ft ${i % 12} in`)(Math.round(v / 2.54)) : `${k === 'weight' ? Math.round(out(k, v)) : r1(imp() ? out(k, v) : Math.round(v))} ${unitOf(k)}`);
+const read = s => { const v = parseFloat(String(s).replace(',', '.')); return isFinite(v) && v > 0 ? v : null; };
+
+/* figure */
+const person = () => { const g = S.gender || 'woman', [h, w] = TYPICAL[g]; return { female: GENDERS[g][1], muscle: BUILDS[S.build][1], face: FACES[S.face][1], height: S.body.height || h, weight: S.body.weight || (S.body.height ? w * (S.body.height / h) ** 2 : w), ...Object.fromEntries(['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => S.body[k]).map(k => [k, S.body[k]])) }; };
+const look = () => ({ tone: S.tone, hair: S.hair || (S.gender === 'man' ? 'short01' : S.gender === 'neutral' ? 'short03' : 'toigo_curled_under_bob'), hairColor: S.hairColor });
+let busy = false, again = false;
+async function refresh() {
+  if (!fig) return; if (busy) { again = true; return; }
+  busy = true;
+  try { const on = S.step === 'done' ? wearing() : []; await Promise.all(on.map(cloth)); await fig.show(person(), look(), on.map(dressed)); $('load').hidden = true; tags(); if (S.step === 'review' || S.step === 'extra') facts(); }
+  catch (e) { console.error(e); $('load').hidden = false; $('load').textContent = 'Part of the figure did not load. Check your connection, then change any setting to try again.'; }
+  busy = false; if (again) { again = false; refresh(); }
+}
+const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 140); };
+
+/* labels beside the figure */
+function tags() {
+  const box = $('tags'), m = fig.last.m; box.replaceChildren();
+  if (!S.gender || S.step === 'done') return;
+  for (const k of ['chest', 'waist', 'hips']) { const d = document.createElement('div'), s = document.createElement('span'), b = document.createElement('b'); s.textContent = k === 'chest' ? 'Chest' : k[0].toUpperCase() + k.slice(1); b.textContent = say(k, S.body[k] || m[k]) + (S.body[k] ? '' : ' est.'); d.append(s, b); d.dataset.k = k; box.append(d); }
+  place({ zoom: 0 });
+}
+function place(v) {
+  if (!fig?.last) return; const w = $('figure').clientWidth;
+  for (const d of $('tags').children) { d.style.top = fig.mark(fig.last.m.levels[d.dataset.k]) + 'px'; d.style.left = Math.max(10, w / 2 - (w < 520 ? w * 0.47 : 300)) + 'px'; d.style.setProperty('--lead', w < 520 ? '14px' : '56px'); d.style.opacity = v.zoom > 0.06 ? 0 : 1; }
+}
+
+/* small builders: all text goes in as text */
+const el = (t, p = {}, ...kids) => { const e = document.createElement(t); for (const k in p) k.startsWith('on') ? e.addEventListener(k.slice(2), p[k]) : k in e && k !== 'list' ? (e[k] = p[k]) : e.setAttribute(k, p[k]); e.append(...kids.flat().filter(x => x != null)); return e; };
+const press = (b, on) => (b.setAttribute('aria-pressed', on), b);
+const go = s => { S.step = s; save(); draw(true); };
+const nav = (next, label = 'Next', off = false) => { const i = STEPS.indexOf(S.step), prev = back || STEPS[i - 1]; return el('div', { className: 'go' }, i > 1 && !back ? el('button', { className: 'btn', id: 'back', onclick: () => go(prev) }, 'Back') : null, el('button', { className: 'btn main', id: 'next', disabled: off, onclick: next }, back ? 'Done' : label)); };
+const after = s => () => { const b = back; back = null; go(b || s); };
+const title = t => el('h1', { tabIndex: -1 }, t);
+const units = redraw => el('div', { className: 'seg', role: 'group', 'aria-label': 'Units' }, [['metric', 'cm, kg'], ['imperial', 'in, lb']].map(([u, n]) => press(el('button', { id: 'u-' + u, onclick: () => { S.unit = u; save(); redraw(); tags(); } }, n), S.unit === u)));
+
+// Is this likely to be a slip of the finger or the wrong unit? Never about the body itself.
+function doubt(k, v) {
+  const a = ASK[k] || EXTRA[k], B = S.body;
+  if (v < a.min || v > a.max) return { stop: true, text: `That is outside what the figure can show (${say(k, a.min)} to ${say(k, a.max)}). It may be a typing slip or the other unit.` };
+  const odd = 'That looks like it could be a typing slip. Please check it. If it is right, just carry on.';
+  if (a.usual && (v < a.usual[0] || v > a.usual[1])) return { text: odd };
+  if (k === 'weight' && B.height) { const b = v / (B.height / 100) ** 2; if (b < 13 || b > 60) return { text: odd }; }
+  if (k === 'waist' && B.chest && (v > B.chest * 1.35 || v < B.chest * 0.55)) return { text: odd };
+  if (k === 'hips' && B.waist && (v > B.waist * 1.9 || v < B.waist * 0.72)) return { text: odd };
+  return null;
+}
+
+function ask(k) {
+  const a = ASK[k], note = el('p', { className: 'warn', role: 'status' }), v = S.body[k]; let val = v ?? null;
+  const check = () => { const d = val == null ? null : doubt(k, val); note.textContent = d?.text || ''; const n = $('next'); if (n) n.disabled = val == null || !!d?.stop; if (val != null && !d?.stop) { S.body[k] = val; save(); soon(); } };
+  const next = () => { if (!$('next').disabled) after(STEPS[STEPS.indexOf(k) + 1])(); };
+  const box = (id, value, u, on, ph) => el('label', {}, el('input', { id, type: 'text', inputMode: 'decimal', autocomplete: 'off', value, placeholder: ph, 'aria-label': `${a.t} in ${u}`, oninput: on, onkeydown: e => e.key === 'Enter' && next() }), u);
+  let fields;
+  if (k === 'height' && imp()) { const i = v ? Math.round(v / 2.54) : null; const on = () => { const f = read($('q-ft').value), n = read($('q-in').value) || 0; val = f ? (f * 12 + n) * 2.54 : null; check(); }; fields = [box('q-ft', i ? Math.floor(i / 12) : '', 'ft', on, '5'), box('q-in', i ? i % 12 : '', 'in', on, '6')]; }
+  else { const typical = fig?.last?.m[k] ?? TYPICAL[S.gender || 'woman'][k === 'weight' ? 1 : 0]; fields = [box('q-' + k, v ? r1(out(k, v)) : '', unitOf(k), e => { val = read(e.target.value); if (val != null) val = inn(k, val); check(); }, String(Math.round(out(k, typical))))]; }
+  setTimeout(check);
+  return [title(a.t), el('p', { className: 'soft' }, a.how), units(() => draw()), el('div', { className: 'field' }, fields), note, nav(next, 'Next', v == null)];
+}
+
+const PANEL = {
+  welcome: () => (W.code ? join() : signIn()),
+  gender: () => [title('Which figure should we start from?'), el('p', { className: 'soft' }, 'This sets the starting shape. Your measurements do the rest.'),
+    el('div', { className: 'opts' }, Object.entries(GENDERS).map(([k, [n]]) => press(el('button', { className: 'opt', id: 'g-' + k, onclick: () => { S.gender = k; save(); draw(); refresh(); } }, n), S.gender === k))), nav(after('height'), 'Next', !S.gender)],
+  ...Object.fromEntries(Object.keys(ASK).map(k => [k, () => ask(k)])),
+  extra: () => [title('Three more, if you know them'), el('p', { className: 'soft' }, 'Leave any of these empty and the figure uses an estimate.'), units(() => draw()),
+    ...Object.entries(EXTRA).map(([k, a]) => { const note = el('p', { className: 'warn', role: 'status' });
+      return el('div', {}, el('h2', {}, a.t), el('p', { className: 'small' }, a.how), el('div', { className: 'field', style: 'margin:0 0 6px' }, el('label', {}, el('input', { className: 'sm', id: 'q-' + k, type: 'text', inputMode: 'decimal', autocomplete: 'off', value: S.body[k] ? r1(out(k, S.body[k])) : '', 'aria-label': `${a.t} in ${unitOf(k)}`, 'data-est': k,
+        oninput: e => { let v = read(e.target.value); if (v != null) v = inn(k, v); const d = v == null ? null : doubt(k, v); note.textContent = d?.text || ''; if (d?.stop || v == null) delete S.body[k]; else S.body[k] = v; save(); soon(); } }), unitOf(k))), note); }),
+    nav(after('look'))],
+  look: () => { const pick = (k, v, b) => press(b, (k === 'hair' ? look().hair : S[k]) === v), set = (k, v) => () => { S[k] = v; save(); const y = document.querySelector('.panel').scrollTop, id = document.activeElement?.id; draw(); document.querySelector('.panel').scrollTop = y; $(id)?.focus({ preventScroll: true }); refresh(); };
+    return [title('Make it look like you'),
+      el('h2', {}, 'Build'), el('div', { className: 'opts two' }, Object.entries(BUILDS).map(([k, [n]]) => pick('build', k, el('button', { className: 'opt', id: 'b-' + k, onclick: set('build', k) }, n)))),
+      el('h2', {}, 'Skin tone'), el('div', { className: 'sw' }, TONES.map((c, i) => pick('tone', c, el('button', { id: 't-' + i, 'aria-label': `Skin tone ${i + 1} of ${TONES.length}, light to dark`, style: '--c:' + c, onclick: set('tone', c) })))),
+      el('h2', {}, 'Face shape'), el('div', { className: 'opts two' }, FACES.map(([n], i) => pick('face', i, el('button', { className: 'opt', id: 'f-' + i, onclick: set('face', i) }, n)))),
+      el('h2', {}, 'Hair style'), el('div', { className: 'opts two' }, HAIRS.map(([k, n]) => pick('hair', k, el('button', { className: 'opt', id: 'h-' + k, onclick: set('hair', k) }, n)))),
+      el('h2', {}, 'Hair colour'), el('div', { className: 'sw' }, HAIRCOL.map(([c, n], i) => pick('hairColor', c, el('button', { id: 'c-' + i, 'aria-label': n, title: n, style: '--c:' + c, onclick: set('hairColor', c) })))),
+      nav(after('review'))]; },
+  review: () => [title('Does this look right?'), el('p', { className: 'soft' }, 'Turn it all the way round and zoom in. Change anything that seems off.'), el('div', { id: 'facts' }),
+    el('button', { className: 'link', id: 'to-look', onclick: () => { back = 'review'; go('look'); } }, 'Change build, skin, face or hair'), el('button', { className: 'link', id: 'to-g', onclick: () => { back = 'review'; go('gender'); } }, 'Change starting figure'),
+    el('div', { className: 'go' }, el('button', { className: 'btn main', id: 'next', onclick: () => { S.confirmed = true; go('done'); refresh(); } }, S.confirmed ? 'Back to the wardrobe' : 'Yes, this is my figure'))],
+  done: () => (W.people ? people() : W.add ? adding() : W.edit ? itemForm() : wardrobe()),
+};
+function wipe() {
+  const box = el('div', {}), first = () => box.replaceChildren(el('button', { className: 'link red', id: 'del', onclick: second }, A.user?.owner ? 'Delete all my data' : 'Delete all my data and close my account'));
+  const second = () => { box.replaceChildren(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, el('button', { className: 'btn', id: 'del-yes', style: 'background:#b3261e;color:#fff', onclick: async e => { e.target.disabled = true; e.target.textContent = 'Deleting…'; clearTimeout(saver); A.dirty = false; await A.saving; let r; try { r = await api('DELETE', 'account'); } catch (x) { box.replaceChildren(el('p', { className: 'warn', role: 'alert' }, 'Nothing was deleted. ' + x.message), el('button', { className: 'btn', onclick: second }, 'Try again')); return; }
+    tex.clear(); if (!r.kept) A.user = null; else A.rev++; S = fresh(); if (r.kept) { S.consent = true; S.step = 'gender'; } back = null; Object.assign(W, { q: '', cat: 'all', tint: '', edit: null, note: r.kept ? '' : 'Everything has been deleted, and your account is closed.' }); draw(true); refresh(); fig?.reset(); } }, 'Delete everything'), el('button', { className: 'btn', id: 'del-no', onclick: first }, 'Keep it'))); $('del-no').focus(); };
+  first(); return box;
+}
+
+/* wardrobe */
+const W = { q: '', cat: 'all', tint: '', edit: null, note: '', busy: '', code: /^#join=([\w-]{20,})$/.exec(location.hash)?.[1] || '' };
+const items = () => S.items || SAMPLES, find = id => items().find(i => i.id === id);
+const wearing = () => S.on.map(find).filter(Boolean);
+const TINTS = ['Black', 'White', 'Grey', 'Beige', 'Brown', 'Red', 'Pink', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple'];
+function tint(hex) { // the everyday name of a colour
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, c = hi - lo, s = c ? c / (1 - Math.abs(2 * l - 1)) : 0;
+  const h = !c ? 0 : (hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4) * 60;
+  if (l < 0.17 && c < 0.12) return 'Black'; if (l > 0.86 && c < 0.13) return 'White'; if (c < 0.075) return 'Grey';
+  if (h < 50 && h >= 15) return l > 0.62 && s < 0.6 ? 'Beige' : l < 0.42 || s < 0.45 ? 'Brown' : h < 36 ? 'Orange' : 'Yellow';
+  if (h < 15 || h >= 335) return l > 0.66 ? 'Pink' : 'Red'; if (h < 68) return s < 0.45 && l < 0.5 ? 'Green' : 'Yellow'; if (h < 170) return 'Green'; if (h < 255) return 'Blue'; return h < 300 ? 'Purple' : 'Pink';
+}
+const tints = i => [...new Set([i.color, ...(i.pattern && i.pattern !== 'plain' ? i.colors || [] : [])].map(tint))];
+const shot = (i, k) => `/api/photo/${i.id}/${k}?v=${i.v || 0}`;
+const pic = i => (i.photo?.includes('cut') ? shot(i, 'cut') : i.pic) || (i.sample ? `data/p_${i.id}.webp` : '');
+// the cloth and print lifted from an item's photo, loaded once when it is first worn
+const tex = new Map(), dressed = i => (tex.has(i.id + i.v) ? { ...i, ...tex.get(i.id + i.v) } : i);
+async function cloth(i) {
+  if (!i.photo || tex.has(i.id + i.v)) return; const t = {}, get = async k => { const r = await fetch(shot(i, k)); if (!r.ok) throw new Error('photo ' + r.status); return photo.open(await r.blob(), 600, true); };
+  if (i.pattern === 'photo' && i.photo.includes('cloth')) t.image = await get('cloth'); if (i.photo.includes('print')) t.stamp = await get('print'); tex.set(i.id + i.v, t);
+}
+async function tap(i) {
+  const off = S.on.includes(i.id), out = off ? [] : wearing().filter(w => clash(i, w)); S.on = off ? S.on.filter(x => x !== i.id) : [...S.on.filter(x => !out.some(o => o.id === x)), i.id];
+  W.note = off ? `${i.name} off.` : `${i.name} on.` + (out.length ? ` ${out.map(o => o.name).join(' and ')} came off.` : ''); W.busy = off ? '' : i.id; if (!off) W.sizing = i.id; save(); marks(); await refresh(); W.busy = ''; marks();
+}
+// update the cards in place, so focus and scrolling stay where they are
+function marks() { sizesNow(); document.querySelectorAll('.card>button').forEach(b => { press(b, S.on.includes(b.dataset.id)); b.setAttribute('aria-busy', W.busy === b.dataset.id); }); const n = $('note'); if (n) n.textContent = W.note; const o = $('off'); if (o) o.disabled = !wearing().length; }
+// size and cut of what is being worn, so different ones can be tried one after another
+const chartOf = i => i.chart || (S.gender === 'woman' ? 'women' : 'men');
+async function resize(i, ch) {
+  const n = { ...find(i.id), ...ch }; n.chart = chartOf(n); if (!n.fit) delete n.fit; if (n.cut === 'regular') delete n.cut; S.items = items().map(x => (x.id === i.id ? n : x)); W.sizing = i.id;
+  W.note = `${i.name}: ${n.fit ? 'size ' + n.fit : 'matched to you'}, ${CUTS[n.cut || 'regular'].name.toLowerCase()} fit.`; W.busy = i.id; save(); marks(); await refresh(); W.busy = ''; marks();
+}
+function sizesNow() {
+  const box = $('sizes'); if (!box) return; const on = wearing().filter(i => sizable(SHAPES[i.shape])), had = document.activeElement?.id; if (!on.length) { box.replaceChildren(); return; }
+  const cur = on.find(i => i.id === W.sizing) || on[on.length - 1], cut = cur.cut || 'regular', room = W.busy ? null : fig?.room(cur.id);
+  const words = room && Object.entries(room).map(([k, v]) => `${k} ${v >= 0 ? '+' : '−'}${r1(Math.abs(imp() ? v / 2.54 : v))}`).join(', '), short = room && Object.values(room).some(v => v < 0);
+  box.replaceChildren(...[el('h2', {}, 'Size and fit'), on.length > 1 ? el('div', { className: 'chips', role: 'group', 'aria-label': 'Item to size' }, on.map(i => press(el('button', { id: 'z-' + i.id, onclick: () => { W.sizing = i.id; sizesNow(); } }, i.name), i === cur))) : el('p', { style: 'margin:0 0 8px;font-weight:500' }, cur.name),
+    el('div', { id: 'sz', className: 'pick', role: 'group', 'aria-label': 'Size' }, ['', ...LETTERS].map(l => press(el('button', { id: 'sz-' + (l || 'me'), onclick: () => resize(cur, { fit: l }) }, l || 'Match me'), (cur.fit || '') === l))),
+    el('div', { className: 'pick', role: 'group', 'aria-label': 'Fit' }, Object.entries(CUTS).map(([k, c]) => press(el('button', { id: 'ct-' + k, onclick: () => resize(cur, { cut: k }) }, c.name), cut === k))),
+    cur.fit ? el('div', { className: 'pick', role: 'group', 'aria-label': 'Size chart' }, Object.entries(CHARTS).map(([k, c]) => press(el('button', { id: 'ch-' + k, onclick: () => resize(cur, { chart: k }) }, c.name + ' sizes'), chartOf(cur) === k))) : null,
+    el('p', { className: 'small', style: 'min-height:42px;margin:4px 0 0' }, W.busy ? 'Putting it on…' : words ? `Garment against your figure, ${imp() ? 'in' : 'cm'}: ${words}.${short ? ' Where it is smaller than the figure, it is drawn stretched.' : ''}${cur.cat === 'bottoms' && room.hips > 15 ? ' It is drawn held up at the waist, as if with a belt.' : ''}` : ''),
+    el('p', { className: 'small' }, 'Typical sizes, not a brand’s. This is a picture of the difference, not advice on what fits.')].filter(Boolean));
+  if (had && /^(sz|ct|ch|z)-/.test(had)) $(had)?.focus({ preventScroll: true });
+}
+function list() {
+  const q = W.q.trim().toLowerCase(), hit = items().filter(i => (W.cat === 'all' || i.cat === W.cat) && (!W.tint || tints(i).includes(W.tint)) && (!q || [i.name, CATS[i.cat], SHAPES[i.shape].name, PATTERNS[i.pattern || 'plain'], i.brand || '', ...INFO.map(([k]) => i.info?.[k] || ''), i.info?.type || '', ...tints(i)].join(' ').toLowerCase().includes(q)));
+  const card = i => el('div', { className: 'card' }, el('button', { id: 'i-' + i.id, 'data-id': i.id, 'aria-label': i.name + (i.sample ? ', sample item' : ''), onclick: () => tap(i) }, el('img', { src: pic(i), alt: '', loading: 'lazy' }), el('span', {}, i.name)), i.sample ? el('small', {}, 'Sample') : null, el('button', { className: 'dots', id: 'm-' + i.id, 'aria-label': 'Edit ' + i.name, onclick: () => { W.edit = { ...i }; W.from = i.id; draw(true); } }, 'Edit'));
+  $('list').replaceChildren(...(hit.length ? Object.entries(CATS).flatMap(([c, n]) => { const g = hit.filter(i => i.cat === c); return g.length ? [el('h2', {}, n), el('div', { className: 'grid' }, g.map(card))] : []; }) : [el('p', { className: 'soft' }, items().length ? 'Nothing matches. Try another word, or clear the filters.' : 'Your wardrobe is empty.'), items().length ? el('button', { className: 'link', id: 'clear', onclick: () => { Object.assign(W, { q: '', cat: 'all', tint: '' }); draw(); } }, 'Clear filters') : el('button', { className: 'link', id: 'samples', onclick: () => { S.items = null; save(); draw(); } }, 'Bring back the samples')])); marks();
+}
+function wardrobe() {
+  setTimeout(list); const have = new Set(items().flatMap(tints)), cats = ['all', ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
+  return [title('Wardrobe'), el('p', { className: 'soft' }, 'Tap an item to put it on, tap again to take it off. Then try it in other sizes and fits.'), canSave ? null : el('p', { className: 'warn' }, 'Your latest changes are not saved yet. Check your connection.'),
+    el('button', { className: 'btn main wide', id: 'add', onclick: () => { W.add = { step: 'pick' }; draw(true); } }, 'Add clothes from a photo'),
+    el('div', { id: 'sizes' }), el('div', { className: 'find' }, el('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search your wardrobe', value: W.q, oninput: e => { W.q = e.target.value; list(); } }),
+      el('select', { id: 'tint', 'aria-label': 'Filter by colour', onchange: e => { W.tint = e.target.value; list(); } }, el('option', { value: '' }, 'Any colour'), TINTS.filter(t => have.has(t)).map(t => el('option', { value: t, selected: W.tint === t }, t)))),
+    el('div', { className: 'chips', role: 'group', 'aria-label': 'Filter by category' }, cats.map(c => press(el('button', { id: 'k-' + c, onclick: e => { W.cat = c; [...e.target.parentNode.children].forEach(b => press(b, b === e.target)); list(); } }, c === 'all' ? 'All' : c === 'dresses' ? 'Dresses' : CATS[c]), W.cat === c))),
+    el('div', { id: 'list' }), el('h2', {}, 'Your figure and data'), el('button', { className: 'link', id: 'edit', onclick: () => { go('review'); refresh(); } }, 'Edit my figure'), el('p', { className: 'small', style: 'margin:0' }, 'Your clothes stay in the wardrobe while you change the figure. Deleting removes every measurement, photo, item and choice from your account, and cannot be undone.'), wipe(),
+    el('p', { className: 'small', style: 'margin:14px 0 0' }, 'Signed in as ' + A.user.name), A.user.owner ? el('button', { className: 'link', id: 'people', onclick: () => { W.people = {}; draw(true); } }, 'People and invitations') : null, el('button', { className: 'link', id: 'out', onclick: async () => { await push(); await api('POST', 'logout').catch(() => {}); location.reload(); } }, 'Sign out'),
+    el('div', { className: 'go bar' }, el('p', { id: 'note', role: 'status' }, W.note), el('button', { className: 'btn', id: 'off', onclick: async () => { S.on = []; W.note = 'Everything is off.'; save(); marks(); await refresh(); } }, 'Take all off'))].filter(Boolean);
+}
+function itemForm() {
+  const i = W.edit, id = W.from, isNew = !!W.fresh, guess = k => (i.unsure?.includes(k) ? el('span', { className: 'guess' }, 'A guess. Please check.') : null), quit = () => { W.edit = W.fresh = null; draw(true); $('m-' + id)?.focus(); }, put = (k, v) => { i[k] = v; again2(); }; let t = 0, preview = el('img', { alt: '', src: pic(i), className: 'big' });
+  const again2 = () => { if (i.photo) return; clearTimeout(t); t = setTimeout(async () => { if (!fig) return; try { await cloth(i); i.pic = await fig.picture(dressed(i)); preview.src = i.pic; } catch (e) { console.error(e); err.textContent = 'The picture could not be updated. Check your connection and try again.'; } }, 180); };
+  const err = el('p', { className: 'warn', role: 'status' }), row = (label, input, g) => el('label', { className: 'row' }, el('span', {}, label, g ? el('br') : '', g), input);
+  const two = el('div', {}), more = () => { const p = i.pattern && i.pattern !== 'plain' && i.pattern !== 'photo'; if (p && !i.colors?.length) i.colors = ['#f2efe8']; two.replaceChildren(p ? row('Pattern colour', el('input', { type: 'color', id: 'f-c2', value: i.colors[0], oninput: e => put('colors', [e.target.value, ...(i.colors || []).slice(1)]) })) : ''); }; more();
+  const del = el('div', {}), ask1 = () => del.replaceChildren(el('button', { className: 'link red', id: 'f-del', onclick: ask2 }, 'Delete this item')), ask2 = () => { del.replaceChildren(el('div', { style: 'display:flex;gap:10px' }, el('button', { className: 'btn', id: 'f-yes', style: 'background:#b3261e;color:#fff', onclick: async () => { S.items = items().filter(x => x.id !== id); S.on = S.on.filter(x => x !== id); W.note = `${i.name} deleted.`; W.edit = null; save(); draw(true); if (i.photo) { push().then(() => api('DELETE', 'photo/' + id)).catch(() => {}); tex.delete(id + i.v); } await refresh(); } }, 'Delete'), el('button', { className: 'btn', id: 'f-no', onclick: ask1 }, 'Keep it'))); $('f-no').focus(); }; ask1();
+  return [title(isNew ? 'Check the details' : 'Edit item'), ...(i.photo || isNew ? photoPart(i) : [preview]),
+    row('Name', el('input', { type: 'text', id: 'f-name', maxLength: 60, value: i.name, oninput: e => (i.name = e.target.value) })),
+    row('Type', el('select', { id: 'f-shape', onchange: e => { if (i.photo) i.moved = true; i.shape = e.target.value; i.cat = SHAPES[i.shape].cat; delete i.fabric; delete i.hold; if (!SLEEVED.includes(i.shape)) delete i.sleeve; else i.sleeve = sleeveOf(i.shape, i.info?.sleeves); again2(); } }, Object.entries(CATS).map(([c, n]) => el('optgroup', { label: n }, Object.entries(SHAPES).filter(([, x]) => x.cat === c).map(([k, x]) => el('option', { value: k, selected: k === i.shape }, x.name))))), i.match && i.match !== 'good' ? el('span', { className: 'guess' }, 'The closest shape there is, not an exact one.') : guess('shape')),
+    row('Colour', el('input', { type: 'color', id: 'f-c1', value: i.color, oninput: e => put('color', e.target.value) })),
+    row('Pattern', el('select', { id: 'f-pat', onchange: e => { if (e.target.value === 'photo') { i.size = i.wide; } else i.size = { stripes: 0.3, hoops: 0.32, check: 0.75, gingham: 0.3, dots: 0.35, floral: 0.9 }[e.target.value]; i.pattern = e.target.value; more(); again2(); } }, Object.entries(PATTERNS).filter(([k]) => k !== 'photo' || W.fresh?.cloth || i.photo?.includes('cloth')).map(([k, n]) => el('option', { value: k, selected: k === (i.pattern || 'plain') }, n)))), two,
+    SLEEVED.includes(i.shape) ? row('Sleeves', el('select', { id: 'f-slv', onchange: e => { i.sleeve = +e.target.value || 0; again2(); } }, Object.entries(SLEEVES).map(([k, n]) => el('option', { value: k, selected: +k === (i.sleeve || 0) }, n)))) : null,
+    row('Size label', el('input', { type: 'text', id: 'f-size', maxLength: 30, placeholder: 'Optional', value: i.label || '', oninput: e => (i.label = e.target.value) })),
+    el('p', { className: 'small' }, 'This is a note of the size on the label. To see other sizes on the figure, put the item on and use Size and fit.'), ...infoPart(i, row, guess), err, isNew ? null : del,
+    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: quit }, isNew ? 'Discard' : 'Cancel'), el('button', { className: 'btn main', id: 'next', onclick: async e => { if (isNew) return keep(i, e.target, err); i.name = i.name.trim() || SHAPES[i.shape].name; S.items = items().map(x => (x.id === id ? i : x)); if (S.on.includes(id)) S.on = S.on.filter(x => x === id || !clash(i, find(x))); W.note = `${i.name} saved.`; if (i.photo && i.moved) { delete i.moved; await place3(i); S.items = items().map(x => (x.id === id ? i : x)); } quit(); save(); await refresh(); } }, isNew ? 'Add to wardrobe' : 'Save'))].filter(Boolean);
+}
+
+/* clothes from a photo */
+const INFO = [['fabricText', 'Fabric', 'fabric'], ['patternText', 'Pattern or print', 'pattern_details'], ['sleeves', 'Sleeve details', 'sleeves'], ['neckline', 'Neckline', 'neckline'], ['length', 'Length', 'length'], ['closure', 'Fastening', 'closure'], ['care', 'Care', 'care'], ['occasions', 'Good for', 'occasions'], ['seasons', 'Weather', 'seasons']];
+const kinds = i => i.photo || Object.keys(W.fresh?.files || {});
+function photoPart(i) {
+  const F = W.fresh, src = k => (F ? F.urls[k] : shot(i, k)), has = kinds(i), fig2 = (k, t) => (has.includes(k) ? el('figure', {}, el('img', { src: src(k), alt: t }), t) : null);
+  return [F?.said ? el('p', { className: 'warn', role: 'status' }, F.said) : null, el('div', { className: 'shots' }, fig2('cut', 'Background removed'), fig2('front', 'Your photo'), fig2('back', 'Back')),
+    has.includes('back') ? el('p', { className: 'small' }, 'The back photo was used for the details. On the figure, the back shows the same cloth.') : el('p', { className: 'small' }, 'No back photo, so the back on the figure is an estimate that carries on the same cloth.'),
+    i.by ? el('p', { className: 'small' }, `Details read from the photo by ${i.by === 'claude' ? 'Claude' : 'Gemini'}. Correct anything that is wrong.`) : null,
+    F || !has.length ? null : dropPhotos(i)].filter(Boolean);
+}
+function dropPhotos(i) {
+  const box = el('div', {}), one = () => box.replaceChildren(el('button', { className: 'link', id: 'p-del', onclick: two }, 'Delete the photos, keep the item')), two = () => box.replaceChildren(el('p', { className: 'small' }, 'The item stays, drawn in its main colour.'), el('div', { style: 'display:flex;gap:10px' }, el('button', { className: 'btn', id: 'p-yes', onclick: async e => {
+    e.target.disabled = true; try { await api('DELETE', 'photo/' + i.id); } catch (x) { box.replaceChildren(el('p', { className: 'warn', role: 'alert' }, 'The photos were not deleted. ' + x.message)); return; }
+    const n = { ...find(i.id) }; tex.delete(n.id + n.v); delete n.photo; delete n.decal; if (n.pattern === 'photo') { n.pattern = 'plain'; delete n.size; delete n.tall; } n.v = (n.v || 0) + 1; n.pic = await fig?.picture(n).catch(() => ''); S.items = items().map(x => (x.id === n.id ? n : x)); W.edit = { ...n }; save(); draw(true); refresh(); } }, 'Delete photos'), el('button', { className: 'btn', onclick: one }, 'Keep them'))); one(); return box;
+}
+function infoPart(i, row, guess) {
+  if (!i.info) return []; const I = (i.info = { ...i.info }), txt = v => (Array.isArray(v) ? v.join(', ') : v || '');
+  return [el('h2', {}, 'More about it'), i.info.type ? el('p', { className: 'small' }, 'What it is: ' + i.info.type) : null, row('Brand', el('input', { type: 'text', id: 'f-brand', maxLength: 60, placeholder: 'Not visible', value: i.brand || '', oninput: e => (i.brand = e.target.value) }), guess('brand')),
+    ...INFO.map(([k, n, key]) => row(n + (k === 'fabricText' && I.fromLabel ? ' (from the label)' : ''), el('input', { type: 'text', id: 'x-' + k, maxLength: 200, placeholder: 'Not known', value: txt(I[k]), oninput: e => { I[k] = e.target.value; if (k === 'fabricText') I.fromLabel = false; } }), guess(key))),
+    el('label', { style: 'display:block;margin:0 0 14px' }, el('span', { className: 'small' }, 'Other details'), el('textarea', { id: 'x-details', maxLength: 600, oninput: e => (I.details = e.target.value) }, txt(I.details)))].filter(Boolean);
+}
+function adding() {
+  const D = W.add, stop = () => { W.add = null; draw(true); };
+  if (D.step === 'work') return [title('Reading your photo'), D.url ? el('div', { className: 'shots', style: 'grid-template-columns:1fr' }, el('img', { src: D.url, alt: 'Your photo', style: 'max-height:320px' })) : null, el('p', { className: 'wait', id: 'doing', role: 'status' }, D.doing), el('p', { className: 'small' }, 'This usually takes under half a minute.')].filter(Boolean);
+  const drop = (k, name, hint) => { const face = el('div', { style: 'pointer-events:none' }), show = () => face.replaceChildren(...(D[k] ? [el('img', { src: D[k].url, alt: name + ' chosen' }), el('div', { className: 'small' }, 'Tap to change')] : [el('b', {}, name), el('div', { className: 'small' }, hint)]));
+    const inp = el('input', { type: 'file', accept: 'image/*', id: 'file-' + k, 'aria-label': name, onchange: async () => { const f = inp.files[0]; if (!f) return; err.textContent = ''; try { const c = await photo.open(f); if (D[k]) URL.revokeObjectURL(D[k].url); D[k] = { c, url: URL.createObjectURL(await photo.toJpeg(c)) }; } catch (e) { err.textContent = e.message; delete D[k]; } show(); $('next').disabled = !D.front; } }); show(); return el('div', { className: 'drop' }, face, inp); };
+  const err = el('p', { className: 'warn', role: 'status' }, D.error || '');
+  return [title('Add clothes from a photo'), el('p', { className: 'soft' }, 'Lay the item flat or hang it up, on its own, in good light. Take it from straight in front, with the whole item in view.'), drop('front', 'Photo of the front', 'Take a photo or choose one'), el('div', { style: 'height:12px' }), drop('back', 'Photo of the back', 'Optional'), err,
+    el('p', { className: 'small' }, 'Claude, made by Anthropic, looks at the photo to find the details. If Claude is not available, Google’s Gemini does. Google may use those photos to improve its products, and people there may see them. Leave out faces and anything private.'),
+    el('p', { className: 'small' }, A.left ? `You can have ${A.left} more ${A.left === 1 ? 'photo' : 'photos'} read today.` : 'Today’s limit for reading photos has been reached. You can still add this photo and fill in the details yourself.'),
+    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: stop }, 'Cancel'), el('button', { className: 'btn main', id: 'next', disabled: !D.front, onclick: work }, A.left ? 'Read this photo' : 'Continue'))];
+}
+const KNOWN = { stripes: 'photo', across_stripes: 'photo', check: 'photo', dots: 'photo', floral: 'photo', animal: 'photo', geometric: 'photo', other_repeating: 'photo' };
+async function work() {
+  const D = W.add, doing = t => { D.doing = t; const n = $('doing'); if (n) n.textContent = t; }, gone = () => W.add !== D; D.step = 'work'; D.url = D.front.url; D.doing = 'Cutting out the background'; D.error = ''; draw(true); await new Promise(r => setTimeout(r, 60));
+  let m = null, said = ''; const front = D.front.c;
+  const ask2 = async () => { if (!A.left) return { said: 'Today’s limit for reading photos has been reached, so please fill in the details yourself.' }; const s = photo.small(front, 1000), f = new FormData(); f.append('front', await photo.toJpeg(s), 'front.jpg'); if (D.back) f.append('back', await photo.toJpeg(photo.small(D.back.c, 800)), 'back.jpg'); f.append('w', s.width); f.append('h', s.height); try { const r = await api('POST', 'look', f); A.left = r.left; return r; } catch (e) { return { said: e.message }; } };
+  const asked = ask2(); try { m = await photo.mask(front); } catch (e) { console.error(e); } if (gone()) return; doing('Finding the colours, pattern and details');
+  const r = await asked, a = r.found; if (gone()) return; said = r.said || '';
+  if (a?.problem === 'not_clothing') { D.step = 'pick'; D.error = 'That does not look like something to wear. Try another photo.'; draw(true); return; }
+  if (a?.problem === 'several_items') said = 'There seems to be more than one item in the photo. These details are for the clearest one. A photo of one item works best.'; if (a?.problem === 'too_unclear') said = 'The photo is hard to make out, so check the details closely or try a clearer one.';
+  const edge = (m && photo.bounds(m)) || null; if (!edge) said ||= 'The background could not be removed from this photo.';
+  // the model's box drops hangers; it is only trusted where it agrees with the cut-out
+  let box = a?.box || edge || [0.05, 0.05, 0.95, 0.95]; if (edge && a?.box) { const w = Math.min(box[2], edge[2]) - Math.max(box[0], edge[0]), h = Math.min(box[3], edge[3]) - Math.max(box[1], edge[1]); box = w > 0.5 * (edge[2] - edge[0]) && h > 0.5 * (edge[3] - edge[1]) ? [Math.max(box[0] - 0.01, edge[0]), Math.max(box[1] - 0.01, edge[1]), Math.min(box[2] + 0.01, edge[2]), Math.min(box[3] + 0.01, edge[3])] : edge; }
+  const inside = b => b && b[0] >= box[0] - 0.02 && b[1] >= box[1] - 0.02 && b[2] <= box[2] + 0.02 && b[3] <= box[3] + 0.02, w = box[2] - box[0], h = box[3] - box[1], first = inside(a?.cloth) ? a.cloth : (m && photo.rough(m)) || [box[0] + w * 0.35, box[1] + h * 0.4, box[2] - w * 0.35, box[3] - h * 0.3], patch = m ? photo.solid(m, first) : first;
+  const seen = photo.colour(front, patch), pattern = KNOWN[a?.pattern] || 'plain', color = pattern === 'plain' ? seen : a?.colours[0]?.hex || seen, shape = a?.shape || 'tee', cut = edge ? photo.trim(photo.cut(front, m, a ? box : null), box) : photo.trim(front, box), rep = photo.repeat(front, patch), stamp = a?.print && inside(a.print) ? photo.print(front, a.print, seen) : null;
+  const i = { id: crypto.randomUUID(), added: Date.now(), v: 1, name: a?.name || SHAPES[shape].name, shape, cat: SHAPES[shape].cat, color, pattern, colors: (a?.colours || []).slice(1).map(c => c.hex), brand: a?.brand || '', label: a?.size || '', match: a?.match, by: a?.by, unsure: (a?.unsure || []).map(k => k), info: Object.fromEntries(['type', 'fabricText', 'fromLabel', 'patternText', 'sleeves', 'neckline', 'length', 'closure', 'care', 'occasions', 'seasons', 'details'].map(k => [k, a?.[k] ?? null])), map: { tall: h * front.height, wide: w * front.width, mid: (box[0] + w / 2) * front.width, top: box[1] * front.height, cloth: [rep.w * front.width, rep.h * front.height], print: stamp ? [(a.print[0] + a.print[2]) / 2 * front.width, (a.print[1] + a.print[3]) / 2 * front.height, (a.print[2] - a.print[0]) * front.width, (a.print[3] - a.print[1]) * front.height] : null } };
+  if (a?.weave && !['shoes', 'accessories'].includes(i.cat) && !SHAPES[shape].detail) i.fabric = a.weave; if (a?.cut && a.cut !== 'regular' && !a.unsure.includes('cut')) i.cut = a.cut; await place3(i);
+  if (sleeveOf(shape, a?.sleeves)) i.sleeve = sleeveOf(shape, a.sleeves);
+  const files = { front: await photo.toBlob(front, false, 0.8), cut: await photo.toBlob(cut, true), cloth: await photo.toBlob(rep.image, false, 0.88) }; if (D.back) files.back = await photo.toBlob(D.back.c, false, 0.8); if (stamp) files.print = await photo.toBlob(stamp, true, 0.9); if (gone()) return;
+  W.fresh = { files, urls: Object.fromEntries(Object.entries(files).map(([k, b]) => [k, URL.createObjectURL(b)])), said, cloth: true, tex: { image: rep.image, ...(stamp && { stamp }) } }; W.add = null; W.edit = i; W.from = i.id; draw(true);
+}
+// how large the cloth's repeat and the print are on the chosen 3D shape
+async function place3(i) {
+  if (!i.map || !fig) return; const [lo, hi] = await fig.extent(i.shape), k = (hi - lo) / i.map.tall, p = i.map.print; i.wide = i.map.cloth[0] * k; i.tall = i.map.cloth[1] * k; if (i.pattern === 'photo') i.size = i.wide;
+  if (p && ['tops', 'dresses', 'outerwear', 'bottoms'].includes(SHAPES[i.shape].cat)) i.decal = [(p[2] > 0.25 * i.map.wide && Math.abs(p[0] - i.map.mid) < 0.15 * i.map.wide ? 0 : p[0] - i.map.mid) * k, hi - (p[1] - i.map.top) * k, p[2] * k, p[3] * k]; else delete i.decal;
+}
+async function keep(i, b, err) {
+  const F = W.fresh; b.disabled = true; b.textContent = 'Saving…'; err.textContent = ''; i.name = i.name.trim() || SHAPES[i.shape].name; if (i.moved) { delete i.moved; await place3(i); }
+  try { const send = Object.entries(F.files).filter(([k]) => k !== 'print' || i.decal); await Promise.all(send.map(([k, f]) => api('PUT', `photo/${i.id}/${k}`, f))); i.photo = send.map(([k]) => k); }
+  catch (e) { err.textContent = 'The photo was not saved. ' + e.message; b.disabled = false; b.textContent = 'Try again'; return; }
+  tex.set(i.id + i.v, { ...(i.pattern === 'photo' && { image: F.tex.image }), ...(F.tex.stamp && { stamp: F.tex.stamp }) }); Object.values(F.urls).forEach(u => URL.revokeObjectURL(u)); W.fresh = W.edit = null; S.items = [i, ...items()]; Object.assign(W, { q: '', cat: 'all', tint: '' }); save(); draw(true); await tap(i);
+}
+
+/* accounts */
+const form = (go, ...kids) => { const f = el('form', { className: 'form', onsubmit: async e => { e.preventDefault(); const b = f.querySelector('.main'), was = b.textContent, w = $('err'); w.textContent = ''; b.disabled = true; b.textContent = 'One moment…'; try { await go(); } catch (x) { w.textContent = x.message; b.disabled = false; b.textContent = was; } } }, ...kids); return f; };
+const field = (id, label, p) => el('label', {}, el('span', {}, label), el('input', { id, name: id, required: true, ...p }));
+const into = async () => { const m = await api('GET', 'me'); if (!m.user) throw new Error('This browser is not keeping you signed in. Allow cookies for this site and try again.'); enter(m); W.note = ''; draw(true); refresh(); };
+function signIn() {
+  return [title('See clothes on a figure shaped like you'), W.note ? el('p', { className: 'warn', role: 'status' }, W.note) : null, el('p', { className: 'soft' }, 'Sign in to your private wardrobe.'),
+    form(async () => { await api('POST', 'login', { name: $('name').value, key: await keyFrom($('name').value, $('password').value) }); await into(); }, field('name', 'Name', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }), field('password', 'Password', { type: 'password', autocomplete: 'current-password' }), el('p', { id: 'err', className: 'warn', role: 'alert' }), el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Sign in')),
+    el('p', { className: 'small' }, 'New here? You need an invitation link from the person who runs this app. They can also send you a link if you forget your password.')].filter(Boolean);
+}
+function join() {
+  const box = el('div', {}, el('p', { className: 'wait', role: 'status' }, 'Checking your invitation')), back2 = el('button', { className: 'link', onclick: () => { W.code = ''; history.replaceState(null, '', '/'); draw(true); } }, 'I already have an account');
+  api('GET', 'invite?code=' + encodeURIComponent(W.code)).then(r => {
+    if (!r.ok) return box.replaceChildren(el('p', { className: 'warn' }, 'This invitation has been used or has run out. Ask for a new one.'), back2); const tick = t => el('label', { className: 'check' }, el('input', { type: 'checkbox', required: true }), el('span', {}, t));
+    const set = async () => { if ($('password').value !== $('again').value) throw new Error('The two passwords are not the same.'); await api('POST', 'join', { code: W.code, name: $('name').value, key: await keyFrom($('name').value, $('password').value), agreed: true }); history.replaceState(null, '', '/'); W.code = ''; await into(); };
+    const F = [field('name', r.resets ? 'Your name here' : 'Choose a name to sign in with', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, value: r.resets || '', readOnly: !!r.resets }), field('password', 'Choose a password, at least 10 characters', { type: 'password', autocomplete: 'new-password', minLength: 10 }), field('again', 'Type it once more', { type: 'password', autocomplete: 'new-password' })], end = [el('p', { id: 'err', className: 'warn', role: 'alert' })];
+    if (r.resets) return box.replaceChildren(form(set, ...F, ...end, el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Set new password')));
+    box.replaceChildren(el('p', {}, 'Answer a few short questions, get a 3D figure with your proportions, then add your own clothes from photos.'), el('h2', {}, 'What is kept, and why'), el('ul', {}, ...['Your measurements and choices, to shape the figure.', 'Photos of your clothes and the details found in them, to build your wardrobe.', 'Your name here and a scrambled form of your password, to sign you in.'].map(t => el('li', {}, t))),
+      el('p', {}, 'They are stored in the app owner’s Cloudflare account and shown only to you when you are signed in. The person who runs the app controls that storage. You can delete any item, any photo or everything at any time.'),
+      el('h2', {}, 'Who looks at your clothes photos'), el('p', {}, 'Each photo you add is sent to Claude, made by Anthropic, to find the details. If Claude is not available it is sent to Google’s Gemini on its free plan. On that plan Google may use the photo to improve its products, and people may review it. So leave out faces, addresses and anything private.'),
+      el('p', { className: 'small' }, 'The figure shows how things look. It does not tell you whether a garment will fit.'), form(set, ...F, tick('I am 18 or older.'), tick('I agree to my measurements and clothes photos being kept and used in this way.'), ...end, el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Create my account')), back2);
+  }).catch(e => box.replaceChildren(el('p', { className: 'warn' }, e.message)));
+  return [title('Your private wardrobe'), box];
+}
+function people() {
+  const box = el('div', {}, el('p', { className: 'wait' }, 'Loading')), made = el('div', { role: 'status' });
+  const link = async (d, words) => { try { const r = await api('POST', 'invites', d), u = `${location.origin}/#join=${r.code}`; made.replaceChildren(el('p', { style: 'margin-top:14px' }, words), el('button', { className: 'link copy', id: 'copy', onclick: async e => { try { await navigator.clipboard.writeText(u); made.querySelector('small').textContent = 'Copied.'; } catch {} } }, u), el('small', {}, 'Tap the link to copy it. It works once, for 14 days.')); show(); } catch (e) { made.textContent = e.message; } };
+  const show = () => api('GET', 'people').then(r => box.replaceChildren(el('h2', {}, 'People'), el('ul', { className: 'people' }, r.people.map(p => el('li', {}, p.name + (p.owner ? ' (owner)' : ''), el('button', { className: 'link', onclick: () => link({ resets: p.id, label: 'New password' }, `Send this to ${p.name} to set a new password.`) }, 'Password link')))), r.invites.length ? el('h2', {}, 'Invitations not used yet') : '', el('ul', { className: 'people' }, r.invites.map(i => el('li', {}, i.label, el('button', { className: 'link', onclick: () => api('DELETE', 'invites/' + i.id).then(show) }, 'Cancel')))))).catch(e => box.replaceChildren(el('p', { className: 'warn' }, e.message)));
+  show(); const who = el('input', { type: 'text', id: 'inv-name', maxLength: 40, placeholder: 'Who is it for?', 'aria-label': 'Who is it for?', className: 'sm' });
+  return [title('People and invitations'), el('p', { className: 'soft' }, 'Each person gets their own private wardrobe. You cannot see theirs here, and they cannot see yours.'), el('div', { className: 'find' }, who, el('button', { className: 'btn main', id: 'invite', onclick: () => link({ label: who.value.trim() || 'Invitation' }, 'Send this link to the person you are inviting.') }, 'Make a link')), made, box, el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: () => { W.people = null; draw(true); } }, 'Back to the wardrobe'))];
+}
+
+
+function facts() {
+  const m = fig?.last?.m; if (!m) return;
+  if (S.step === 'extra') { document.querySelectorAll('[data-est]').forEach(i => (i.placeholder = `about ${r1(Math.round(out(i.dataset.est, m[i.dataset.est])))}`)); return; }
+  const box = $('facts'); if (!box) return;
+  const edit = k => el('button', { className: 'link', id: 'e-' + k, style: 'padding:0;min-height:28px', 'aria-label': 'Edit ' + (ASK[k] || EXTRA[k]).t, onclick: () => { back = 'review'; go(EXTRA[k] ? 'extra' : k); } }, 'Edit');
+  const rows = [...Object.keys(ASK), ...Object.keys(EXTRA)].flatMap(k => [el('dt', {}, { height: 'Height', weight: 'Weight', chest: 'Chest or bust' }[k] || (ASK[k] || EXTRA[k]).t), el('dd', {}, S.body[k] ? say(k, S.body[k]) : k === 'height' ? say(k, person().height) : say(k, m[k])), el('dd', {}, S.body[k] ? '' : el('small', {}, 'estimate '), edit(k))]);
+  const off = ['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => S.body[k] && Math.abs(m[k] - S.body[k]) > 2);
+  box.replaceChildren(el('dl', {}, rows), units(() => { draw(); }), off.length ? el('p', { className: 'warn', style: 'margin-top:12px' }, 'The figure could not match everything exactly. It shows ' + off.map(k => `${(ASK[k] || EXTRA[k]).t.toLowerCase()} at ${say(k, m[k])}`).join(', ') + '.') : '');
+}
+
+function draw(move) {
+  const i = STEPS.indexOf(S.step), p = $('panel');
+  p.replaceChildren(...(i > 0 && i < STEPS.length - 1 && !back ? [el('div', { className: 'step', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': 0, 'aria-valuemax': STEPS.length - 2, 'aria-valuenow': i }, el('i', { style: `width:${i / (STEPS.length - 2) * 100}%` }))] : []), ...PANEL[S.step]());
+  $('sample').hidden = !!S.gender; if (fig?.last) { tags(); facts(); }
+  if (move) { document.querySelector('.panel').scrollTop = 0; const q = p.querySelector('input[type=text]'); (q && S.step !== 'extra' && S.step !== 'done' && matchMedia('(min-width:761px)').matches ? q : p.querySelector('h1')).focus({ preventScroll: true }); if (S.step === 'look') fig?.look(0.55); else if (S.step === 'review' || (S.step === 'done' && !W.edit && !W.seen)) { fig?.look(0); W.seen = S.step === 'done'; } }
+}
+
+const act = { left: f => f.turn(-Math.PI / 4), right: f => f.turn(Math.PI / 4), front: f => f.face(0), side: f => f.face(Math.PI / 2), back: f => f.face(Math.PI), in: f => f.zoom(0.2), out: f => f.zoom(-0.2), face: f => { f.look(1); f.face(-0.25); }, reset: f => f.reset() };
+for (const k in act) $('v-' + k).addEventListener('click', () => fig && act[k](fig));
+$('figure').addEventListener('keydown', e => { const k = { ArrowLeft: 'left', ArrowRight: 'right', '+': 'in', '=': 'in', '-': 'out', 0: 'reset' }[e.key]; if (k && fig) { act[k](fig); e.preventDefault(); } });
+
+async function start() {
+  const me = api('GET', 'me').catch(e => ({ error: e.message })), f = createFigure($('figure'), { onProgress: v => ($('bar').value = v) }); f.catch(() => {});
+  const m = await me; if (m.user) { enter(m); if (W.code) { history.replaceState(null, '', '/'); W.code = ''; } } else if (m.error) W.note = m.error; draw();
+  try { fig = await f; fig.onFrame = place; await refresh(); }
+  catch (e) { console.error(e); $('load').hidden = false; $('load').textContent = /webgl/i.test(e.message) ? 'This browser cannot show 3D. Try a recent version of Chrome, Safari, Edge or Firefox.' : 'The figure did not load. Check your connection and reload the page.'; }
+}
+start();

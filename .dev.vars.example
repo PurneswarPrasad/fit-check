@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars and put your own keys in it. .dev.vars is never uploaded to GitHub.
+# Both may stay empty: the app still works, and you fill in the details of each photo yourself.
+ANTHROPIC_API_KEY=
+GEMINI_API_KEY=
