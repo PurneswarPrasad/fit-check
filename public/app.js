@@ -39,9 +39,9 @@ const A = { user: null, rev: 0, left: 0, saving: null, dirty: false }; let saver
 const save = () => { if (!A.user) return; A.dirty = true; clearTimeout(saver); saver = setTimeout(push, 700); };
 async function push() {
   if (A.saving || !A.dirty || !A.user) return A.saving; A.dirty = false; clearTimeout(saver);
-  A.saving = api('PUT', 'state', { rev: A.rev, state: S }).then(r => { A.rev = r.rev; canSave = true; }).catch(async e => {
+  A.saving = api('PUT', 'state', { rev: A.rev, state: S }).then(r => { A.rev = r.rev; if (!canSave) tell(''); canSave = true; }).catch(async e => {
     if (e.status === 409) { const m = await api('GET', 'me').catch(() => null); if (m?.user) { enter(m); W.edit = null; W.note = 'This wardrobe was changed on another device, so the newest version was loaded.'; draw(true); refresh(); } }
-    else if (e.status === 401) { A.user = null; S = fresh(); draw(true); refresh(); } else { canSave = false; A.dirty = true; saver = setTimeout(push, 8000); const n = $('note'); if (n) n.textContent = 'Not saved yet: ' + e.message; } });
+    else if (e.status === 401) { A.user = null; S = fresh(); draw(true); refresh(); } else { canSave = false; A.dirty = true; saver = setTimeout(push, 8000); const n = $('note'); if (n) n.textContent = 'Not saved yet: ' + e.message; tell('Not saved yet: ' + e.message, true); } });
   await A.saving; A.saving = null; if (A.dirty && canSave) return push();
 }
 addEventListener('visibilitychange', () => { if (document.hidden) push(); }); addEventListener('beforeunload', e => { if (A.dirty || A.saving) { push(); e.preventDefault(); } });
@@ -91,6 +91,9 @@ function place(v) {
 
 /* small builders: all text goes in as text */
 const el = (t, p = {}, ...kids) => { const e = document.createElement(t); for (const k in p) k.startsWith('on') ? e.addEventListener(k.slice(2), p[k]) : k in e && k !== 'list' ? (e[k] = p[k]) : e.setAttribute(k, p[k]); e.append(...kids.flat().filter(x => x != null)); return e; };
+const icon = d => { const n = 'http://www.w3.org/2000/svg', s = document.createElementNS(n, 'svg'), p = document.createElementNS(n, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
+const I = { add: 'M20.500 11.500V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2H8l1.500-2.500h4M12 16.500a3.300 3.300 0 1 0 0-6.600 3.300 3.300 0 0 0 0 6.600ZM19 2.500v6M16 5.500h6', find: 'M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.300 15.300 20.500 20.500', x: 'M6.500 6.500l11 11M17.500 6.500l-11 11', tick: 'm5.500 12.500 4.200 4.200 8.800-9.200', more: 'M4 8h9M17 8h3M4 16h3M11 16h9M15 10.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400ZM9 18.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400Z', dots: 'M6 12h.01M12 12h.01M18 12h.01', eye: 'M2.500 12C4.500 8 8 6 12 6s7.500 2 9.500 6c-2 4-5.500 6-9.500 6s-7.500-2-9.500-6ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', shut: 'M2.500 12C4.500 8 8 6 12 6s7.500 2 9.500 6c-2 4-5.500 6-9.500 6s-7.500-2-9.500-6ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4 20 20 4' };
+const phone = matchMedia('(max-width:760px)'); // the phone layout, as in style.css
 const press = (b, on) => (b.setAttribute('aria-pressed', on), b);
 const go = s => { if (s !== 'you') W.like = null; S.step = s; save(); draw(true); };
 const nav = (next, label = 'Next', off = false) => { const i = STEPS.indexOf(S.step), prev = back || STEPS[i - 1]; return el('div', { className: 'go' }, i > 1 && !back ? el('button', { className: 'btn', id: 'back', onclick: () => go(prev) }, 'Back') : null, el('button', { className: 'btn main', id: 'next', disabled: off, onclick: next }, back ? 'Done' : label)); };
@@ -212,21 +215,21 @@ async function cloth(i) {
 }
 async function tap(i) {
   const off = S.on.includes(i.id), out = off ? [] : wearing().filter(w => clash(i, w)); S.on = off ? S.on.filter(x => x !== i.id) : [...S.on.filter(x => !out.some(o => o.id === x)), i.id];
-  W.note = off ? `${i.name} off.` : `${i.name} on.` + (out.length ? ` ${out.map(o => o.name).join(' and ')} came off.` : ''); W.busy = off ? '' : i.id; if (!off) W.sizing = i.id; save(); marks(); await refresh(); W.busy = ''; marks();
+  W.note = off ? `${i.name} off.` : `${i.name} on.` + (out.length ? ` ${out.map(o => o.name).join(' and ')} came off.` : ''); W.busy = off ? '' : i.id; if (!off) W.sizing = i.id; save(); marks(); W.told = W.note; if (out.length) tell(W.note); await refresh(); W.busy = ''; marks();
 }
 // update the cards in place, so focus and scrolling stay where they are
-function marks() { sizesNow(); document.querySelectorAll('.card>button').forEach(b => { press(b, S.on.includes(b.dataset.id)); b.setAttribute('aria-busy', W.busy === b.dataset.id); }); const n = $('note'); if (n) n.textContent = W.note; const o = $('off'); if (o) o.disabled = !wearing().length; }
+function marks() { if ($('dock')) dock(); else sizesNow(); document.querySelectorAll('.card>[data-id]').forEach(b => { press(b, S.on.includes(b.dataset.id)); b.setAttribute('aria-busy', W.busy === b.dataset.id); }); const n = $('note'); if (n) n.textContent = W.note; const o = $('off'); if (o) o.disabled = !wearing().length; const c = wearing().length; $('worn').lastChild.textContent = c ? c + ' worn' : ''; $('worn').hidden = !c; }
 // size and cut of what is being worn, so different ones can be tried one after another
 const chartOf = i => i.chart || (S.gender === 'woman' ? 'women' : 'men');
 async function resize(i, ch) {
   const n = { ...find(i.id), ...ch }; n.chart = chartOf(n); if (!n.fit) delete n.fit; if (n.cut === 'regular') delete n.cut; S.items = items().map(x => (x.id === i.id ? n : x)); W.sizing = i.id;
-  W.note = `${i.name}: ${n.fit ? 'size ' + n.fit : 'matched to you'}, ${CUTS[n.cut || 'regular'].name.toLowerCase()} fit.`; W.busy = i.id; save(); marks(); await refresh(); W.busy = ''; marks();
+  W.note = `${i.name}: ${n.fit ? 'size ' + n.fit : 'matched to you'}, ${CUTS[n.cut || 'regular'].name.toLowerCase()} fit.`; W.told = W.note; W.busy = i.id; save(); marks(); await refresh(); W.busy = ''; marks();
 }
 function sizesNow() {
-  const box = $('sizes'); if (!box) return; const on = wearing().filter(i => sizable(SHAPES[i.shape])), had = document.activeElement?.id; if (!on.length) { box.replaceChildren(); return; }
+  const box = $('sizes') || $('more')?.firstChild; if (!box) return; const on = wearing().filter(i => sizable(SHAPES[i.shape])), had = document.activeElement?.id; if (!on.length) { box.replaceChildren(); return; }
   const cur = on.find(i => i.id === W.sizing) || on[on.length - 1], cut = cur.cut || 'regular', room = W.busy ? null : fig?.room(cur.id);
   const words = room && Object.entries(room).map(([k, v]) => `${k} ${v >= 0 ? '+' : '−'}${r1(Math.abs(imp() ? v / 2.54 : v))}`).join(', '), short = room && Object.values(room).some(v => v < 0);
-  box.replaceChildren(...[el('h2', {}, 'Size and fit'), on.length > 1 ? el('div', { className: 'chips', role: 'group', 'aria-label': 'Item to size' }, on.map(i => press(el('button', { id: 'z-' + i.id, onclick: () => { W.sizing = i.id; sizesNow(); } }, i.name), i === cur))) : el('p', { style: 'margin:0 0 8px;font-weight:500' }, cur.name),
+  box.replaceChildren(...[el('h2', {}, 'Size and fit'), on.length > 1 && !$('dock') ? el('div', { className: 'chips', role: 'group', 'aria-label': 'Item to size' }, on.map(i => press(el('button', { id: 'z-' + i.id, onclick: () => { W.sizing = i.id; sizesNow(); } }, i.name), i === cur))) : el('p', { style: 'margin:0 0 8px;font-weight:500' }, cur.name),
     el('div', { id: 'sz', className: 'pick', role: 'group', 'aria-label': 'Size' }, ['', ...LETTERS].map(l => press(el('button', { id: 'sz-' + (l || 'me'), onclick: () => resize(cur, { fit: l }) }, l || 'Match me'), (cur.fit || '') === l))),
     el('div', { className: 'pick', role: 'group', 'aria-label': 'Fit' }, Object.entries(CUTS).map(([k, c]) => press(el('button', { id: 'ct-' + k, onclick: () => resize(cur, { cut: k }) }, c.name), cut === k))),
     cur.fit ? el('div', { className: 'pick', role: 'group', 'aria-label': 'Size chart' }, Object.entries(CHARTS).map(([k, c]) => press(el('button', { id: 'ch-' + k, onclick: () => resize(cur, { chart: k }) }, c.name + ' sizes'), chartOf(cur) === k))) : null,
@@ -236,19 +239,63 @@ function sizesNow() {
 }
 function list() {
   const q = W.q.trim().toLowerCase(), hit = items().filter(i => (W.cat === 'all' || i.cat === W.cat) && (!W.tint || tints(i).includes(W.tint)) && (!q || [i.name, CATS[i.cat], SHAPES[i.shape].name, PATTERNS[i.pattern || 'plain'], i.brand || '', ...INFO.map(([k]) => i.info?.[k] || ''), i.info?.type || '', ...tints(i)].join(' ').toLowerCase().includes(q)));
-  const card = i => el('div', { className: 'card' }, el('button', { id: 'i-' + i.id, 'data-id': i.id, 'aria-label': i.name + (i.sample ? ', sample item' : ''), onclick: () => tap(i) }, el('img', { src: pic(i), alt: '', loading: 'lazy' }), el('span', {}, i.name)), i.sample ? el('small', {}, 'Sample') : null, el('button', { className: 'dots', id: 'm-' + i.id, 'aria-label': 'Edit ' + i.name, onclick: () => { W.edit = { ...i }; W.from = i.id; draw(true); } }, 'Edit'));
-  $('list').replaceChildren(...(hit.length ? Object.entries(CATS).flatMap(([c, n]) => { const g = hit.filter(i => i.cat === c); return g.length ? [el('h2', {}, n), el('div', { className: 'grid' }, g.map(card))] : []; }) : [el('p', { className: 'soft' }, items().length ? 'Nothing matches. Try another word, or clear the filters.' : 'Your wardrobe is empty.'), items().length ? el('button', { className: 'link', id: 'clear', onclick: () => { Object.assign(W, { q: '', cat: 'all', tint: '' }); draw(); } }, 'Clear filters') : el('button', { className: 'link', id: 'samples', onclick: () => { S.items = null; save(); draw(); } }, 'Bring back the samples')])); marks();
+  const wear = i => (sizable(SHAPES[i.shape]) ? `${i.fit || 'Your size'} · ${CUTS[i.cut || 'regular'].name}` : i.label || CATS[i.cat]), edit = i => () => { W.edit = { ...i }; W.from = i.id; W.top = document.querySelector('.panel').scrollTop; draw(true); };
+  if ($('dock')) { const tile = i => el('div', { className: 'card' }, el('button', { id: 'i-' + i.id, 'data-id': i.id, 'aria-label': i.name + (i.sample ? ', sample item' : ''), onclick: () => tap(i) }, el('span', { className: 'shot' }, el('img', { src: pic(i), alt: '', loading: 'lazy' }), i.sample ? el('small', {}, 'Sample') : null, el('i', { className: 'tick' }, icon(I.tick))), el('b', {}, i.name), el('span', { className: 'sub', 'data-sub': i.id }, wear(i))), el('button', { className: 'dots', id: 'm-' + i.id, 'aria-label': 'Edit ' + i.name, onclick: edit(i) }, icon(I.dots)));
+    $('list').replaceChildren(...(hit.length ? [el('div', { className: 'grid' }, hit.map(tile))] : nothing())); W.wear = wear; marks(); return; }
+  const card = i => el('div', { className: 'card' }, el('button', { id: 'i-' + i.id, 'data-id': i.id, 'aria-label': i.name + (i.sample ? ', sample item' : ''), onclick: () => tap(i) }, el('img', { src: pic(i), alt: '', loading: 'lazy' }), el('span', {}, i.name)), i.sample ? el('small', {}, 'Sample') : null, el('button', { className: 'dots', id: 'm-' + i.id, 'aria-label': 'Edit ' + i.name, onclick: edit(i) }, 'Edit'));
+  $('list').replaceChildren(...(hit.length ? Object.entries(CATS).flatMap(([c, n]) => { const g = hit.filter(i => i.cat === c); return g.length ? [el('h2', {}, n), el('div', { className: 'grid' }, g.map(card))] : []; }) : nothing())); marks();
+}
+const nothing = () => [el('p', { className: 'soft' }, items().length ? 'Nothing matches. Try another word, or clear the filters.' : 'Your wardrobe is empty.'), items().length ? el('button', { className: 'link', id: 'clear', onclick: () => { Object.assign(W, { q: '', cat: 'all', tint: '', find: false }); draw(); } }, 'Clear filters') : el('button', { className: 'link', id: 'samples', onclick: () => { S.items = null; save(); draw(); } }, 'Bring back the samples')];
+/* the wardrobe on a phone: clothes first, with what is worn, its size and the filters in a strip that stays in view */
+let hush = 0;
+function tell(t, stay) { const n = $('tell'); clearTimeout(hush); if (!n) return; n.textContent = t; n.hidden = !t; if (t && !stay) hush = setTimeout(() => (n.hidden = true), 3200); }
+const sized = () => { const on = wearing().filter(i => sizable(SHAPES[i.shape])); return on.find(i => i.id === W.sizing) || on[on.length - 1]; };
+function dock() {
+  const strip = $('strip'), row = $('fitrow'), on = wearing().sort((a, b) => SHAPES[b.shape].layer - SHAPES[a.shape].layer), cur = sized(), p = document.querySelector('.panel'), had = document.activeElement, id = had?.id, was = strip.scrollLeft, tall = $('dock').offsetHeight;
+  strip.replaceChildren(...(on.length ? on.map((i, n) => { const name = sizable(SHAPES[i.shape]) ? press(el('button', { id: 'z-' + i.id, 'aria-label': `Size and fit of ${i.name}`, onclick: () => { W.sizing = i.id; dock(); } }, i.name), i === cur) : el('span', {}, i.name);
+    return el('div', { className: 'chip' }, name, el('button', { className: 'x', id: 'x-' + i.id, 'aria-label': 'Take off ' + i.name, onclick: () => { const next = on[n + 1] || on[n - 1]; tap(i); $(next ? 'x-' + next.id : 'search-open')?.focus({ preventScroll: true }); } }, icon(I.x))); }) : [el('p', { className: 'small' }, 'Tap clothes to put them on.')]));
+  strip.scrollLeft = was; const chip = cur && $('z-' + cur.id)?.parentNode; if (chip && W.shown !== cur.id) strip.scrollLeft = chip.offsetLeft - strip.offsetLeft - 16; W.shown = cur?.id;
+  row.hidden = !cur; if (!cur) more(false);
+  if (cur) { // three choices each, always with the one in use; the button at the end opens the rest
+    const cut = cur.cut || 'regular', at = LETTERS.indexOf(cur.fit), from3 = at === 0 ? 0 : at > 3 ? 3 : 1, S3 = LETTERS.slice(from3, from3 + 3), C3 = ['slim', 'regular', cut === 'oversized' ? cut : 'relaxed'];
+    row.replaceChildren(el('div', { role: 'group', 'aria-label': `Size of ${cur.name}` }, el('span', {}, 'Size'), S3.map(l => press(el('button', { id: 'rs-' + l, onclick: () => resize(cur, { fit: cur.fit === l ? '' : l }) }, l), cur.fit === l))),
+      el('div', { role: 'group', 'aria-label': `Fit of ${cur.name}` }, el('span', {}, 'Fit'), C3.map(k => press(el('button', { id: 'rc-' + k, onclick: () => resize(cur, { cut: k }) }, CUTS[k].name), cut === k))),
+      el('button', { id: 'more-open', 'aria-label': 'All sizes and fits', 'aria-expanded': !$('more').hidden, onclick: () => more($('more').hidden) }, icon(I.more))); }
+  if (!$('more').hidden) sizesNow();
+  document.querySelectorAll('[data-sub]').forEach(s => { const i = find(s.dataset.sub); if (i && W.wear) s.textContent = W.wear(i); });
+  if (id && had !== $(id)) $(id)?.focus({ preventScroll: true });
+  const grew = $('dock').offsetHeight - tall; if (tall && grew && p.scrollTop > 60) p.scrollTop += grew; // the clothes stay under the finger
+}
+function more(open) { const m = $('more'); if (m.hidden === !open) return; m.hidden = !open; if (open) { sizesNow(); $('more-close').focus({ preventScroll: true }); } $('more-open')?.setAttribute('aria-expanded', open); if (!open && m.contains(document.activeElement)) $('more-open')?.focus({ preventScroll: true }); }
+function filters(cats, tintPick) {
+  const p = () => document.querySelector('.panel'), up = () => { const over = $('dock').getBoundingClientRect().bottom - $('list').getBoundingClientRect().top; if (over > 0) p().scrollTop -= over; }, box = $('filters') || el('div', { id: 'filters' });
+  const swap = (open, focus) => { W.find = open; box.replaceWith(filters(cats, tintPick)); $(focus).focus({ preventScroll: true }); };
+  box.replaceChildren(...(W.find ? [el('label', { className: 'seek' }, icon(I.find), el('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search your wardrobe', enterKeyHint: 'search', value: W.q, oninput: e => { W.q = e.target.value; list(); up(); }, onkeydown: e => { if (e.key === 'Escape') $('search-close').click(); else if (e.key === 'Enter') e.target.blur(); } })), tintPick(up),
+    el('button', { className: 'round', id: 'search-close', 'aria-label': 'Close search', onclick: () => { W.q = W.tint = ''; swap(false, 'search-open'); list(); } }, icon(I.x))]
+    : [el('button', { className: 'round', id: 'search-open', 'aria-label': 'Search and filter by colour', onclick: () => { W.cat = 'all'; swap(true, 'search'); list(); } }, icon(I.find)),
+      el('div', { className: 'chips', role: 'group', 'aria-label': 'Filter by category' }, cats.map(c => press(el('button', { id: 'k-' + c, onclick: e => { W.cat = c; [...e.target.parentNode.children].forEach(b => press(b, b === e.target)); e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); list(); up(); } }, c === 'all' ? 'All' : c === 'dresses' ? 'Dresses' : CATS[c]), W.cat === c)))]));
+  return box;
+}
+function onPhone(cats, tintPick, off, foot) {
+  const news = W.note !== W.told && W.note; W.told = W.note; if (news || !canSave) setTimeout(() => (canSave ? tell(news) : tell('Your latest changes are not saved yet. Check your connection.', true))); W.shown = null;
+  return [el('div', { id: 'head' }, title('Wardrobe'), el('small', {}, `${items().length} ${items().length === 1 ? 'item' : 'items'}`), el('button', { id: 'off', onclick: off }, 'Take all off'), el('button', { id: 'add', 'aria-label': 'Add clothes from a photo', onclick: () => { W.add = { step: 'pick' }; draw(true); } }, icon(I.add), 'Add item')),
+    el('div', { id: 'dock' }, el('div', { id: 'strip', role: 'group', 'aria-label': 'Wearing now' }), el('div', { id: 'fitrow', hidden: true }), filters(cats, tintPick)),
+    el('div', { id: 'list' }), el('div', { id: 'foot' }, foot), el('p', { id: 'note', role: 'status' }, W.note), el('p', { id: 'tell', 'aria-hidden': 'true', hidden: true }),
+    el('div', { id: 'more', role: 'dialog', 'aria-label': 'All sizes and fits', hidden: true, onkeydown: e => e.key === 'Escape' && more(false) }, el('div', {}), el('button', { className: 'btn', id: 'more-close', onclick: () => more(false) }, 'Done'))];
 }
 function wardrobe() {
-  setTimeout(list); const have = new Set(items().flatMap(tints)), cats = ['all', ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
+  setTimeout(() => { list(); if (W.top && phone.matches) document.querySelector('.panel').scrollTop = W.top; W.top = 0; }); const have = new Set(items().flatMap(tints)), cats = ['all', ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
+  const tintPick = then => el('select', { id: 'tint', 'aria-label': 'Filter by colour', onchange: e => { W.tint = e.target.value; list(); then?.(); } }, el('option', { value: '' }, 'Any colour'), TINTS.filter(t => have.has(t)).map(t => el('option', { value: t, selected: W.tint === t }, t)));
+  const off = async () => { S.on = []; W.told = W.note = 'Everything is off.'; save(); marks(); await refresh(); };
+  const foot = [el('h2', {}, 'Your figure and data'), el('button', { className: 'link', id: 'edit', onclick: () => { go('review'); refresh(); } }, 'Edit my figure'), el('p', { className: 'small', style: 'margin:0' }, 'Your clothes stay in the wardrobe while you change the figure. Deleting removes every measurement, photo, item and choice from your account, and cannot be undone.'), S.like || S.guess ? likeOff() : null, wipe(),
+    el('p', { className: 'small', style: 'margin:14px 0 0' }, 'Signed in as ' + A.user.name), A.user.owner ? el('button', { className: 'link', id: 'people', onclick: () => { W.people = {}; draw(true); } }, 'People and invitations') : null, el('button', { className: 'link', id: 'out', onclick: async () => { await push(); await api('POST', 'logout').catch(() => {}); location.reload(); } }, 'Sign out')].filter(Boolean);
+  if (phone.matches) return onPhone(cats, tintPick, off, foot);
   return [title('Wardrobe'), el('p', { className: 'soft' }, 'Tap an item to put it on, tap again to take it off. Then try it in other sizes and fits.'), canSave ? null : el('p', { className: 'warn' }, 'Your latest changes are not saved yet. Check your connection.'),
     el('button', { className: 'btn main wide', id: 'add', onclick: () => { W.add = { step: 'pick' }; draw(true); } }, 'Add clothes from a photo'),
-    el('div', { id: 'sizes' }), el('div', { className: 'find' }, el('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search your wardrobe', value: W.q, oninput: e => { W.q = e.target.value; list(); } }),
-      el('select', { id: 'tint', 'aria-label': 'Filter by colour', onchange: e => { W.tint = e.target.value; list(); } }, el('option', { value: '' }, 'Any colour'), TINTS.filter(t => have.has(t)).map(t => el('option', { value: t, selected: W.tint === t }, t)))),
+    el('div', { id: 'sizes' }), el('div', { className: 'find' }, el('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search your wardrobe', value: W.q, oninput: e => { W.q = e.target.value; list(); } }), tintPick()),
     el('div', { className: 'chips', role: 'group', 'aria-label': 'Filter by category' }, cats.map(c => press(el('button', { id: 'k-' + c, onclick: e => { W.cat = c; [...e.target.parentNode.children].forEach(b => press(b, b === e.target)); list(); } }, c === 'all' ? 'All' : c === 'dresses' ? 'Dresses' : CATS[c]), W.cat === c))),
-    el('div', { id: 'list' }), el('h2', {}, 'Your figure and data'), el('button', { className: 'link', id: 'edit', onclick: () => { go('review'); refresh(); } }, 'Edit my figure'), el('p', { className: 'small', style: 'margin:0' }, 'Your clothes stay in the wardrobe while you change the figure. Deleting removes every measurement, photo, item and choice from your account, and cannot be undone.'), S.like || S.guess ? likeOff() : null, wipe(),
-    el('p', { className: 'small', style: 'margin:14px 0 0' }, 'Signed in as ' + A.user.name), A.user.owner ? el('button', { className: 'link', id: 'people', onclick: () => { W.people = {}; draw(true); } }, 'People and invitations') : null, el('button', { className: 'link', id: 'out', onclick: async () => { await push(); await api('POST', 'logout').catch(() => {}); location.reload(); } }, 'Sign out'),
-    el('div', { className: 'go bar' }, el('p', { id: 'note', role: 'status' }, W.note), el('button', { className: 'btn', id: 'off', onclick: async () => { S.on = []; W.note = 'Everything is off.'; save(); marks(); await refresh(); } }, 'Take all off'))].filter(Boolean);
+    el('div', { id: 'list' }), ...foot,
+    el('div', { className: 'go bar' }, el('p', { id: 'note', role: 'status' }, W.note), el('button', { className: 'btn', id: 'off', onclick: off }, 'Take all off'))].filter(Boolean);
 }
 function itemForm() {
   if (W.tune) return tuning();
@@ -395,12 +442,14 @@ async function keep(i, b, err) {
 
 /* accounts */
 const form = (go, ...kids) => { const f = el('form', { className: 'form', onsubmit: async e => { e.preventDefault(); const b = f.querySelector('.main'), was = b.textContent, w = $('err'); w.textContent = ''; b.disabled = true; b.textContent = 'One moment…'; try { await go(); } catch (x) { w.textContent = x.message; b.disabled = false; b.textContent = was; } } }, ...kids); return f; };
-const field = (id, label, p) => el('label', {}, el('span', {}, label), el('input', { id, name: id, required: true, ...p }));
+const field = (id, label, p) => { const i = el('input', { id, name: id, required: true, ...p }), secret = p.type === 'password'; if (!secret) return el('label', {}, el('span', {}, label), i);
+  const b = el('button', { type: 'button', className: 'eye', 'aria-label': 'Show password', onclick: () => { const show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); b.replaceChildren(icon(show ? I.shut : I.eye)); } }, icon(I.eye));
+  return el('div', { className: 'secret' }, el('label', {}, el('span', {}, label), i), b); };
 const into = async () => { const m = await api('GET', 'me'); if (!m.user) throw new Error('This browser is not keeping you signed in. Allow cookies for this site and try again.'); enter(m); W.note = ''; draw(true); refresh(); };
 function signIn() {
   return [title('See clothes on a figure shaped like you'), W.note ? el('p', { className: 'warn', role: 'status' }, W.note) : null, el('p', { className: 'soft' }, 'Sign in to your private wardrobe.'),
-    form(async () => { await api('POST', 'login', { name: $('name').value, key: await keyFrom($('name').value, $('password').value) }); await into(); }, field('name', 'Name', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }), field('password', 'Password', { type: 'password', autocomplete: 'current-password' }), el('p', { id: 'err', className: 'warn', role: 'alert' }), el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Sign in')),
-    el('p', { className: 'small' }, 'New here? You need an invitation link from the person who runs this app. They can also send you a link if you forget your password.')].filter(Boolean);
+    form(async () => { await api('POST', 'login', { name: $('name').value, key: await keyFrom($('name').value, $('password').value) }); await into(); }, field('name', 'Name', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, placeholder: 'Enter your name' }), field('password', 'Password', { type: 'password', placeholder: 'Enter your password', autocomplete: 'current-password' }), el('p', { id: 'err', className: 'warn', role: 'alert' }), el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Sign in')),
+    el('p', { className: 'small new' }, 'New here? You need an invitation link from the person who runs this app. They can also send you a link if you forget your password.')].filter(Boolean);
 }
 function join() {
   const box = el('div', {}, el('p', { className: 'wait', role: 'status' }, 'Checking your invitation')), back2 = el('button', { className: 'link', onclick: () => { W.code = ''; history.replaceState(null, '', '/'); draw(true); } }, 'I already have an account');
@@ -438,18 +487,32 @@ function facts() {
 function draw(move) {
   const i = STEPS.indexOf(S.step), p = $('panel');
   p.replaceChildren(...(i > 0 && i < STEPS.length - 1 && !back ? [el('div', { className: 'step', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': 0, 'aria-valuemax': STEPS.length - 2, 'aria-valuenow': i }, el('i', { style: `width:${i / (STEPS.length - 2) * 100}%` }))] : []), ...PANEL[S.step]());
+  const list1 = S.step === 'done' && !W.people && !W.add && !W.edit; document.querySelector('main').dataset.view = !A.user ? 'signin' : list1 ? 'list' : 'other'; room(); $('worn').hidden = !wearing().length;
   $('sample').hidden = !!S.gender; if (fig?.last) { tags(); facts(); }
   if (move) { document.querySelector('.panel').scrollTop = 0; const q = p.querySelector('input[type=text]'); (q && S.step !== 'extra' && S.step !== 'done' && matchMedia('(min-width:761px)').matches ? q : p.querySelector('h1')).focus({ preventScroll: true }); if (S.step === 'look') fig?.look(0.55); else if (S.step === 'you') fig?.look(S.like && !W.like?.redo && !W.like?.trial ? (S.guess ? 0 : 0.8) : 0.8); else if (S.step === 'review' || (S.step === 'done' && !W.edit && !W.seen)) { fig?.look(0); W.seen = S.step === 'done'; } }
 }
 
-const act = { left: f => f.turn(-Math.PI / 4), right: f => f.turn(Math.PI / 4), front: f => f.face(0), side: f => f.face(Math.PI / 2), back: f => f.face(Math.PI), in: f => f.zoom(0.2), out: f => f.zoom(-0.2), face: f => { f.look(1); f.face(-0.25); }, reset: f => f.reset() };
+const act = { left: f => f.turn(-Math.PI / 4), right: f => f.turn(Math.PI / 4), front: f => f.face(0), side: f => f.face(Math.PI / 2), back: f => f.face(Math.PI), in: f => f.zoom(0.2), out: f => f.zoom(-0.2), face: f => { if (phone.matches && close) { f.look(0); f.face(0); } else { f.look(1); f.face(-0.25); } }, spin: f => f.lap(), home: f => f.reset(), reset: f => f.reset() };
+// which way the figure faces, shown on the buttons
+let close = false, shown = '';
+function facing(v) {
+  place(v); close = v.zoom > 0.5; const t = ((v.yaw / Math.PI * 180) % 360 + 360) % 360, off = a => Math.abs((t - a + 540) % 360 - 180) < 18, at = off(0) ? 'front' : off(90) || off(270) ? 'side' : off(180) ? 'back' : '', now = [at, close, fig.lapping, Math.round(t) % 360].join(); if (now === shown) return; shown = now;
+  for (const k of ['front', 'side', 'back']) press($('v-' + k), k === at); press($('v-face'), close); press($('v-spin'), fig.lapping); $('deg').lastChild.textContent = Math.round(t) % 360 + '°';
+}
+// the wardrobe can be pulled up over the figure, or tapped up and down
+const drawer = up => { document.querySelector('main').classList.toggle('up', up); $('grab').setAttribute('aria-expanded', up); $('grab').setAttribute('aria-label', up ? 'Make the figure larger' : 'Make the wardrobe taller'); room(); }, isUp = () => document.querySelector('main').classList.contains('up');
+const room = () => { if (fig) fig.foot = !phone.matches ? 74 : isUp() && document.querySelector('main').dataset.view === 'list' ? 6 : 62; }; let from = null, pulled = false;
+$('grab').addEventListener('pointerdown', e => { from = e.clientY; pulled = false; $('grab').setPointerCapture(e.pointerId); }); $('grab').addEventListener('pointermove', e => { if (from !== null && Math.abs(e.clientY - from) > 24) { drawer(e.clientY < from); from = null; pulled = true; } });
+$('grab').addEventListener('click', () => { if (!pulled) drawer(!isUp()); pulled = false; from = null; });
+$('mine').addEventListener('click', () => { go('review'); refresh(); });
+phone.addEventListener('change', () => { room(); if (document.querySelector('main').dataset.view === 'list') draw(); });
 for (const k in act) $('v-' + k).addEventListener('click', () => fig && act[k](fig));
 $('figure').addEventListener('keydown', e => { const k = { ArrowLeft: 'left', ArrowRight: 'right', '+': 'in', '=': 'in', '-': 'out', 0: 'reset' }[e.key]; if (k && fig) { act[k](fig); e.preventDefault(); } });
 
 async function start() {
-  const me = api('GET', 'me').catch(e => ({ error: e.message })), f = createFigure($('figure'), { onProgress: v => ($('bar').value = v) }); f.catch(() => {});
+  const me = api('GET', 'me').catch(e => ({ error: e.message })), f = createFigure($('figure'), { front: phone.matches ? 0 : -0.35, onProgress: v => ($('bar').value = v) }); f.catch(() => {});
   const m = await me; if (m.user) { enter(m); if (W.code) { history.replaceState(null, '', '/'); W.code = ''; } } else if (m.error) W.note = m.error; draw();
-  try { fig = await f; fig.onFrame = place; await refresh(); }
+  try { fig = await f; fig.onFrame = facing; room(); await refresh(); }
   catch (e) { console.error(e); $('load').hidden = false; $('load').textContent = /webgl/i.test(e.message) ? 'This browser cannot show 3D. Try a recent version of Chrome, Safari, Edge or Firefox.' : 'The figure did not load. Check your connection and reload the page.'; }
 }
 start();
