@@ -1,5 +1,6 @@
 // The figure's geometry: morphs a CC0 MakeHuman body until it matches a person's measurements,
 // then puts it in a relaxed pose. No drawing and no page code in here. Units: decimetres until `scale`.
+import { usualParts, PARTS } from './build.js';
 
 const TYPES = { u2: Uint16Array, i2: Int16Array, u1: Uint8Array, f4: Float32Array };
 const N_BODY = 13380; // vertices below this are skin; the rest are helpers and joint markers
@@ -136,6 +137,11 @@ function girth(B, P, y) {
     const t = ya / (ya - yb);
     pts.push([P[a] + (P[b] - P[a]) * t, P[a + 2] + (P[b + 2] - P[a + 2]) * t]);
   }
+  return around(pts);
+}
+
+// length of a tape pulled round these points
+function around(pts) {
   pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   const half = list => {
     const h = [];
@@ -167,6 +173,70 @@ function volume(B, P) {
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+/* ---------- limbs and neck: each has its own size, whatever the weight controls do ---------- */
+
+const smooth = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], times = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Where the tape goes: a share of the way along a bone. arm: shoulder to elbow, fore: elbow to wrist, leg: hip to knee, shin: knee to ankle.
+const TAPE = { arm: ['arm', 0.52], forearm: ['fore', 0.2], wrist: ['fore', 0.94], thigh: ['leg', 0.2], knee: ['leg', 0.86], calf: ['shin', 0.27], ankle: ['shin', 0.87], neck: ['neck', 0.45] };
+
+// Which vertices belong to which part, and the edges a tape there can cross. Worked out once.
+function partsOf(B) {
+  if (B.parts) return B.parts;
+  const share = re => { const on = B.bones.map(b => re.test(b.name)), w = new Float32Array(N_BODY); for (let v = 0; v < N_BODY; v++) for (let k = 0; k < 4; k++) if (on[B.A.wi[v * 4 + k]]) w[v] += B.A.wv[v * 4 + k]; return w; };
+  const side = (w, s) => w.map((q, v) => (B.A.pos[v * 3] * s > 0 ? q : 0)), list = w => Uint16Array.from([...w.keys()].filter(v => w[v] > 0.004));
+  const arm = share(/upperarm|lowerarm|wrist|finger|metacarpal/), leg = share(/upperleg|lowerleg|foot|toe/), throatOnly = share(/^neck/), near = share(/pelvis|upperleg|lowerleg|foot|toe/), throat = share(/^neck|head|jaw|clavicle|shoulder|spine01|spine02/);
+  const edges = keep => { const seen = new Map(), F = B.A.faces; for (let f = 0; f < F.length; f += 4) for (let k = 0; k < 4; k++) { const a = F[f + k], b = F[f + (k + 1) % 4]; if (a < N_BODY && b < N_BODY && keep(a) && keep(b)) seen.set(Math.min(a, b) * 65536 + Math.max(a, b), [a, b]); } return [...seen.values()].flat(); };
+  const left = v => B.A.pos[v * 3] > 0, limbs = [['.L', 1], ['.R', -1]].map(([s, x]) => { const a = side(arm, x), l = side(leg, x); return { s, arm: a, armList: list(a), leg: l, legList: list(l) }; });
+  // the neck's edge is softened, so that a thicker neck runs into the head and shoulders without a crease
+  let neck = throatOnly.map(q => smooth(q * 1.6)); const nb = Array.from({ length: N_BODY }, () => []); for (let f = 0; f < B.A.faces.length; f += 4) for (let k = 0; k < 4; k++) { const a = B.A.faces[f + k], b = B.A.faces[f + (k + 1) % 4]; if (a < N_BODY && b < N_BODY && a !== b) nb[a].push(b); }
+  for (let it = 0; it < 14; it++) neck = neck.map((q, v) => (nb[v].length ? q * 0.4 + 0.6 * nb[v].reduce((t, j) => t + neck[j], 0) / nb[v].length : q));
+  return (B.parts = { limbs, neck, neckList: list(neck), tapes: { arm: edges(v => left(v) && B.isArm[v]), leg: edges(v => left(v) && near[v] > 0.5), neck: edges(v => throat[v] > 0.5 && !B.isArm[v]) } });
+}
+
+const bonesOf = (B, P, S) => { const J = n => joint(B, P, n + '____head'); return { shoulder: J('upperarm01' + S), elbow: J('lowerarm01' + S), wrist: J('wrist' + S), hip: J('upperleg01' + S), knee: J('lowerleg01' + S), foot: J('foot' + S), neck: J('neck01'), head: J('head') }; };
+
+// Girth of one part, in shape units, as the survey measures it: arms and neck square to the bone, legs level with the floor.
+function girthOf(B, P, k, J = bonesOf(B, P, '.L')) {
+  const [bone, t] = TAPE[k], [a, b] = { arm: [J.shoulder, J.elbow], fore: [J.elbow, J.wrist], leg: [J.hip, J.knee], shin: [J.knee, J.foot], neck: [J.neck, J.head] }[bone], legs = bone === 'leg' || bone === 'shin';
+  const d = minus(b, a), l = Math.hypot(...d), n = legs ? [0, 1, 0] : d.map(v => v / l), o = a.map((v, i) => v + d[i] * t), E = partsOf(B).tapes[legs ? 'leg' : bone === 'neck' ? 'neck' : 'arm'];
+  const u0 = Math.abs(n[1]) > 0.8 ? [0, -n[2], n[1]] : [n[2], 0, -n[0]], ul = Math.hypot(...u0), u = u0.map(v => v / ul), w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]], c = times(o, n), pts = [];
+  for (let i = 0; i < E.length; i += 2) {
+    const p = E[i] * 3, q = E[i + 1] * 3, x = P[p] * n[0] + P[p + 1] * n[1] + P[p + 2] * n[2] - c, y = P[q] * n[0] + P[q + 1] * n[1] + P[q + 2] * n[2] - c; if (x * y > 0 || x === y) continue;
+    const f = x / (x - y), z = [0, 1, 2].map(j => P[p + j] + (P[q + j] - P[p + j]) * f - o[j]); pts.push([times(z, u), times(z, w)]);
+  }
+  return pts.length > 5 ? around(pts) : 0;
+}
+
+// a smooth line through [place, value] points
+const through = pts => t => { if (t <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) { const [a, p] = pts[i - 1], [b, q] = pts[i]; return p + (q - p) * smooth((t - a) / (b - a)); } return pts[pts.length - 1][1]; };
+
+// Makes each limb and the neck thicker or thinner around its own bone until it has the girth asked for. want: cm. s: cm per shape unit.
+function shapeParts(B, P, want, s) {
+  const Q = partsOf(B), J0 = bonesOf(B, P, '.L'), k = {}; for (const p of PARTS) { const g = girthOf(B, P, p, J0) * s; k[p] = want[p] && g ? clamp(want[p] / g, 0.6, 1.7) : 1; }
+  // the top of the thigh is partly the hips', and the edges of the neck partly the head's and shoulders', which stay as they are
+  k.thigh = 1 + (k.thigh - 1) * 1.25; k.neck = 1 + (k.neck - 1) * 1.3;
+  for (const L of Q.limbs) {
+    const J = L.s === '.L' ? J0 : bonesOf(B, P, L.s), along = (a, b) => { const d = minus(b, a), l = Math.hypot(...d); return { a, d: d.map(v => v / l), l }; };
+    const up = along(J.shoulder, J.elbow), low = along(J.elbow, J.wrist), at = (b, t) => t * b.l, hand = 1 + (k.wrist - 1) * 0.35;
+    const armK = through([[at(up, -0.1), 1 + (k.arm - 1) * 0.35], [at(up, 0.42), k.arm], [at(up, 0.62), k.arm], [up.l, (k.arm + k.forearm) / 2], [up.l + at(low, 0.16), k.forearm], [up.l + at(low, 0.3), k.forearm], [up.l + at(low, 0.88), k.wrist], [up.l + at(low, 1), k.wrist], [up.l + at(low, 1.35), hand]]);
+    for (const v of L.armList) {
+      const p = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], a = minus(p, up.a), b = minus(p, low.a), t1 = times(a, up.d), t2 = times(b, low.d), m = smooth((t1 - up.l + t2) / 2 / 0.8 + 0.5), f = (armK((1 - m) * t1 + m * (up.l + t2)) - 1) * L.arm[v];
+      for (let i = 0; i < 3; i++) P[v * 3 + i] += f * ((a[i] - up.d[i] * t1) * (1 - m) + (b[i] - low.d[i] * t2) * m);
+    }
+    const { hip, knee, foot } = J, y = (a, b, t) => -(a[1] + (b[1] - a[1]) * t), legK = through([[y(hip, knee, -0.12), 1], [y(hip, knee, 0.17), k.thigh], [y(hip, knee, 0.4), k.thigh], [y(hip, knee, 0.86), k.knee], [y(knee, foot, 0), (k.knee + k.calf) / 2], [y(knee, foot, 0.22), k.calf], [y(knee, foot, 0.36), k.calf], [y(knee, foot, 0.85), k.ankle], [y(knee, foot, 0.92), k.ankle], [y(knee, foot, 1.1), 1]]);
+    for (const v of L.legList) {
+      const Y = P[v * 3 + 1], [a, b] = Y > knee[1] ? [hip, knee] : [knee, foot], t = clamp((Y - a[1]) / (b[1] - a[1]), 0, 1), f = (legK(-Y) - 1) * L.leg[v];
+      P[v * 3] += f * (P[v * 3] - a[0] - (b[0] - a[0]) * t); P[v * 3 + 2] += f * (P[v * 3 + 2] - a[2] - (b[2] - a[2]) * t);
+    }
+  }
+  const { neck, head } = J0, d = minus(head, neck), l = Math.hypot(...d), n = d.map(v => v / l);
+  for (const v of Q.neckList) { const a = [P[v * 3] - neck[0], P[v * 3 + 1] - neck[1], P[v * 3 + 2] - neck[2]], t = times(a, n), f = (k.neck - 1) * Q.neck[v]; for (let i = 0; i < 3; i++) P[v * 3 + i] += f * (a[i] - n[i] * t); }
+  return P;
+}
+// The girths of the parts nobody types in, cm
+export const partSizes = (B, P, m) => { const J = bonesOf(B, P, '.L'); return Object.fromEntries(PARTS.map(k => [k, girthOf(B, P, k, J) * m.scale])); };
+
 // All results in cm and kg for a body scaled to `height` cm.
 export function measure(B, P, height) {
   const R = B.ref ??= { waist: B.near(1.2, 2.35, 0.3), hipHi: B.near(1.6, 0.75, 0), hipLo: B.near(1.7, -0.45, 0), acr: B.near(1.95, 5.35, 0), nip: B.joints['breast.L____tail'][0], crotch: B.near(0, -0.55, 0.1) };
@@ -178,7 +248,7 @@ export function measure(B, P, height) {
   const J = n => joint(B, P, n);
   return {
     scale: s, floor: bot,
-    weight: volume(B, P) * (s / 10) ** 3 * 1.06, // body density, calibrated for the mesh being slightly leaner than tape sizes suggest
+    weight: volume(B, P) * (s / 10) ** 3 * 1.08, // body density, set so that figures of the people in the ANSUR II survey come out at their own weight on average
     chest: girth(B, P, y(R.nip)) * s,
     waist: girth(B, P, y(R.waist)) * s,
     hips: hips * s,
@@ -201,24 +271,25 @@ const KNOBS = [
   ['legs', 0, -1.6, 1.6, 0.03],
   ['arms', 0, -1.6, 1.6, 0.03],
 ];
-const WANT = [['weight', 0.22], ['chest', 1.6], ['waist', 1.6], ['hips', 1.6], ['shoulder', 1.2], ['inseam', 1.2], ['arm', 1.2]];
+const WANT = [['weight', 0.6], ['chest', 1.6], ['waist', 1.6], ['hips', 1.6], ['shoulder', 1.2], ['inseam', 1.2], ['arm', 1.2]];
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // Where men's and women's bodies differ beyond their tape sizes, so that the same sizes still give two different figures. [man, woman]
-const SEX = { shoulder: [-0.15, -0.3], vshape: [0.3, 0], seat: [-0.4, 0.2], neck: [0.5, -0.4], upperarm: [0.3, -0.4], thigh: [0, -0.2], slim: [0, -0.4], cup: [0, 0.9], belly: [1.2, 0.8], waist: [0, 1.2], muscle: [0.15, 0] };
+// muscle: how much of the muscular shape is used, as the limbs get their size from `shapeParts` and only need its form.
+const SEX = { shoulder: [-0.15, -0.3], vshape: [0.3, 0], seat: [0, 0.3], cup: [0, 0.9], belly: [1.2, 0.8], waist: [0, 0.6], muscle: [0.8, 0.45] };
 
 function spec(p, x) {
   const [w, bust, waist, hips, sh, legs, arms] = x, f = p.female, own = k => SEX[k][0] * (1 - f) + SEX[k][1] * f;
   const flat = clamp(w, -0.25, 1.6);
   return {
-    female: f, muscle: Math.min(1, p.muscle + own('muscle')), weight: flat, face: p.face,
+    female: f, muscle: 0.5 + (p.muscle - 0.5) * (p.muscle > 0.5 ? own('muscle') : 1), weight: flat, face: p.face,
     height: clamp((p.height - (f * 163 + (1 - f) * 176)) / 28, -1, 1),
     tweaks: {
       'bust-circ': bust, 'underbust-circ': bust * (1 - 0.75 * f), 'waist-circ': waist, 'hips-circ': hips,
       'shoulder-dist': sh + own('shoulder'), 'upperleg-height': legs, 'lowerleg-height': legs, 'upperarm-length': arms, 'lowerarm-length': arms,
-      'thigh-circ': clamp(hips * 0.35 + own('thigh'), -1, 1), 'upperarm-circ': clamp(bust * 0.2 + own('upperarm'), -1, 1), 'stomach-tone': clamp(p.muscle * 1.4 - 0.1, -0.3, 1) * 0.8, cup: f * clamp(own('cup') + bust * 0.45, -0.6, 1.4),
-      'torso-vshape': own('vshape'), 'buttocks-volume': own('seat'), 'neck-circ': own('neck'), 'calf-circ': own('slim'), 'wrist-circ': own('slim'),
+      'stomach-tone': clamp(p.muscle * 1.4 - 0.1, -0.3, 1) * 0.8, cup: f * clamp(own('cup') + bust * 0.45, -0.6, 1.4),
+      'torso-vshape': own('vshape'), 'buttocks-volume': own('seat'), 
       'waist-in': own('waist'), 'belly-flat': own('belly') * clamp(1.6 - flat, 0, 1) * clamp(p.muscle * 2, 0, 1), // softer and heavier bodies keep their belly
     },
   };
@@ -239,7 +310,8 @@ function solve(J, r) {
 export function fit(B, p, start) {
   const x = start ? [...start] : [clamp(0.5 + (p.weight / (p.height / 100) ** 2 - 22) / 26, 0, 1.3), 0, 0, 0, 0, 0, 0];
   const P = new Float32Array(B.A.pos.length);
-  const run = x => measure(B, morph(B, morphWeights(spec(p, x)), P), p.height);
+  const parts = usualParts(p), tall = P => { let a = -1e9, b = 1e9; for (let v = 0; v < N_BODY; v++) { const y = P[v * 3 + 1]; if (y > a) a = y; if (y < b) b = y; } return a - b; };
+  const run = x => { morph(B, morphWeights(spec(p, x)), P); return measure(B, shapeParts(B, P, parts, p.height / tall(P)), p.height); };
   const active = [0, 1, 2, 3], goals = WANT.filter(([k]) => p[k]).map(([k, w]) => [k, p.soft?.includes(k) ? w * 0.4 : w]);
   if (p.shoulder) active.push(4); if (p.inseam) active.push(5); if (p.arm) active.push(6);
   const residual = (m, x) => [

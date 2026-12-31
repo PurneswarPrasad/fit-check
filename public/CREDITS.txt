@@ -7,3 +7,4 @@ Background removal: U-2-Net small model (github.com/xuebinqin/U-2-Net), Apache 2
 Finding clothes on people: MediaPipe selfie multiclass segmentation model and MediaPipe Tasks Vision by Google, Apache 2.0 licence (lib/vision/LICENSE.txt).
 Finding faces and body joints in photos: MediaPipe Face Landmarker and Pose Landmarker models by Google, Apache 2.0 licence (lib/vision/LICENSE.txt), run in the browser.
 Typeface: Instrument Sans, SIL Open Font Licence 1.1 (lib/instrument-sans-LICENSE.txt).
+Usual sizes of the neck, arms, wrists, thighs and calves: worked out from the US Army ANSUR II body survey (2012), cleared for unlimited public release.

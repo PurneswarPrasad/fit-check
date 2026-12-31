@@ -313,6 +313,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
       if (T.extra > 0.12 && S.snug) opt.snug = S.snug + Math.min(0.012, T.extra * 0.03);
     }
     if (it.shod && S.cat === 'bottoms' && S.crotch) opt = { ...opt, cuff: true };
+    if (S.cat === 'outerwear' && done.length) opt = { ...opt, gap: opt.gap + 0.004 }; // room for the seams and hems of what is worn beneath
     flat = flat.map(v => v * sc);
     let x = posed; if (S.grow) { const c = [0, 1, 2].map(k => { let lo = 1e9, hi = -1e9; for (let i = k; i < x.length; i += 3) { lo = Math.min(lo, x[i]); hi = Math.max(hi, x[i]); } return k === 1 ? lo : (lo + hi) / 2; }); for (let i = 0; i < x.length; i++) x[i] = c[i % 3] + (x[i] - c[i % 3]) * S.grow; }
     if (S.loose) { const t0 = performance.now(); x = settle(g, posed, flat, room && opt.big ? g.own : g.ok, [sk.surf.S, ...done.map(d => d.S)], opt); if (globalThis.TIME) console.log(it.shape, g.n, Math.round(performance.now() - t0) + 'ms'); }

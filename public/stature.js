@@ -46,7 +46,7 @@ export async function stance(photo, parts) {
 /* ---------- from shares to sizes ---------- */
 
 // What each share is on the figure itself, found by running `stance` on pictures of it. [man, woman]
-const FIG = { shoulder: [0.190, 0.1735], hip: [0.538, 0.538], hipSide: [0.537, 0.533], knee: [0.311, 0.307], kneeSide: [0.311, 0.299], arm: [0.305, 0.287], armSide: [0.323, 0.305], fore: [0.0425, 0.0395], wrist: [0.0285, 0.0245], face: [0.0905, 0.0888], facew: [0.0811, 0.082] };
+const FIG = { shoulder: [0.190, 0.1735], hip: [0.538, 0.538], hipSide: [0.537, 0.533], knee: [0.311, 0.307], kneeSide: [0.311, 0.299], arm: [0.305, 0.287], armSide: [0.323, 0.305], fore: [0.041, 0.0454], wrist: [0.0296, 0.0294], face: [0.0905, 0.0888], facew: [0.0811, 0.082] };
 // The figure's own usual sizes, as shares of height
 const USUAL = { shoulder: [0.254, 0.233], inseam: [0.492, 0.473], arm: [0.298, 0.280] };
 // Usual girths at a body mass index of 22, and how much each grows with every point of it, from body surveys of adults. [man, woman]
