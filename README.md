@@ -72,6 +72,8 @@ npm run owner-link -- --remote https://fit-check.YOUR-NAME.workers.dev
 
 To invite someone, sign in, then choose **People and invitations** at the bottom of the wardrobe. To update the app later, run `npx wrangler deploy` again.
 
+`npm run deploy:stored` is a second way to deploy, for places where the normal one cannot upload files. It keeps the app's files in an R2 bucket called `fit-check-app`, which you create first with `npx wrangler r2 bucket create fit-check-app`. Either way can replace the other at any time.
+
 ## Settings
 
 These are under `vars` in `wrangler.jsonc`:
