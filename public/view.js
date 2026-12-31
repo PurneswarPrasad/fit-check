@@ -1,6 +1,7 @@
 // Draws the figure: materials, light, camera and controls. Geometry comes from body.js.
 import * as THREE from './lib/three.module.min.js';
-import { readPack, openBody, openProxy, fit, relax, attach, attachWeights, normals, growUnder, underFaces, joint } from './body.js';
+import { reshape } from './likeness.js';
+import { readPack, openBody, openProxy, fit, measure, relax, attach, attachWeights, normals, growUnder, underFaces, joint } from './body.js';
 import { mapOnto, sleeveLine, neckLine } from './fit.js';
 import { openGarment, refined, surface, groups, settle, hemDistance, covered } from './cloth.js';
 import { SHAPES, tile } from './garments.js';
@@ -88,13 +89,14 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   const pxs = {}, proxy = f => pxs[f] ??= get(f + '.json').then(readPack).then(openProxy).then(p => attachWeights(B, p)).catch(e => { delete pxs[f]; throw e; });
 
   /* materials */
-  const su = { tone: { value: lin('#c68e6c') }, meanTex: { value: lin('#d9a88b') }, amount: { value: 1 }, scalp: { value: await tex('scalp.webp', false) }, hairCol: { value: lin('#2a1a12') }, hairAmt: { value: 0.8 }, keyView, undies: { value: new THREE.Vector2(1, 1) } };
+  const su = { tone: { value: lin('#c68e6c') }, meanTex: { value: lin('#d9a88b') }, amount: { value: 1 }, scalp: { value: await tex('scalp.webp', false) }, hairCol: { value: lin('#2a1a12') }, hairAmt: { value: 0.8 }, keyView, undies: { value: new THREE.Vector2(1, 1) }, faceOn: { value: 0 }, faceMap: { value: null }, faceBox: { value: new THREE.Vector4(0, 0, 1, 1) }, faceTint: { value: lin('#ffffff') } };
   const skin = patch(new THREE.MeshPhysicalMaterial({ roughness: 0.52, specularIntensity: 0.55, sheen: 0.25, sheenRoughness: 0.45, sheenColor: lin('#ffb9a0'), bumpScale: 1.2 }), {
-    uniforms: su, head: 'uniform vec3 tone,meanTex,hairCol,keyView;uniform float amount,hairAmt;uniform vec2 undies;uniform sampler2D scalp;float gCloth;',
+    uniforms: su, head: 'uniform vec3 tone,meanTex,hairCol,keyView;uniform float amount,hairAmt;uniform vec2 undies;uniform sampler2D scalp,faceMap;uniform float faceOn;uniform vec4 faceBox;uniform vec3 faceTint;float gCloth;',
     map: `if(vHide>.018) discard; float worn=vBase.y>1.0+.05*vBase.z?undies.x:max(undies.y,float(vBase.y>.1||(abs(vBase.x)<.5&&vBase.y>-1.))); gCloth=vCut; if(worn>.5&&gCloth>.12) discard;
       vec3 ratio=clamp(diffuseColor.rgb/meanTex,0.,2.4); ratio=mix(vec3(dot(ratio,vec3(.3,.5,.2))),ratio,.72);
-      diffuseColor.rgb=tone*mix(vec3(1.),ratio,amount*mix(.5,1.,smoothstep(-6.5,-7.4,vBase.y)+smoothstep(-2.,1.,vBase.y)));
+      diffuseColor.rgb=tone*mix(vec3(1.),ratio,amount*(faceOn>.5&&vBase.y>5.6?.45:1.)*mix(.5,1.,smoothstep(-6.5,-7.4,vBase.y)+smoothstep(-2.,1.,vBase.y)));
       if(worn>.5&&(undies.y>.5||vBase.y>1.)) diffuseColor.rgb*=mix(1.,.62,smoothstep(-.13,.02,gCloth));
+      if(faceOn>.5){ vec2 q=(vMapUv-faceBox.xy)/faceBox.zw; if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.&&vBase.y>5.8){ vec4 e=texture2D(faceMap,q); diffuseColor.rgb=mix(diffuseColor.rgb,e.rgb*faceTint,e.a); } }
       float sc=texture2D(scalp,vMapUv).r*smoothstep(6.6,7.1,vBase.y); diffuseColor.rgb=mix(diffuseColor.rgb,hairCol*.8,smoothstep(.04,.5,sc)*hairAmt);`,
     rough: `float pore=vnoise(vMapUv*1500.)*.5+vnoise(vMapUv*620.)*.5; roughnessFactor*=mix(.82,1.16,pore); if(vBase.y>6.4) roughnessFactor*=.93;`,
     normal: `normal=normalize(normal+(vec3(vnoise(vMapUv*1300.),vnoise(vMapUv*1300.+37.),.5)-.5)*.1);`,
@@ -111,6 +113,9 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     normal: `if(!gl_FrontFacing) normal=-normal; {float r=sin(vBase.x*150.+vBase.z*150.); normal=normalize(normal+vec3(r*.035,0.,0.));}`,
   });
   const eyeMat = new THREE.MeshPhysicalMaterial({ roughness: 0.45, envMapIntensity: 0.8, alphaTest: 0.5 });
+  const iu = { iris: { value: lin('#3a2a20') }, irisOn: { value: 0 } };
+  eyeMat.onBeforeCompile = s => { Object.assign(s.uniforms, iu); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 iris;uniform float irisOn;')
+    .replace('#include <map_fragment>', '#include <map_fragment>\nif(irisOn>.5){ float r=diffuseColor.r,k=smoothstep(.55,.8,(r-diffuseColor.b)/max(r,.004)); float L=clamp(r/.1,0.,2.); diffuseColor.rgb=mix(diffuseColor.rgb,iris*mix(.35,1.,L*.6),k); }'); };
   const corneaMat = new THREE.MeshPhysicalMaterial({ color: 0, roughness: 0.02, specularIntensity: 1, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 0.55 });
   const lashMat = new THREE.MeshStandardMaterial({ roughness: 0.9, transparent: true, side: 2, depthWrite: false, color: 0x120c0a });
   const browMat = new THREE.MeshStandardMaterial({ roughness: 0.9, transparent: true, side: 2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -156,7 +161,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     const g = layout(p.fv, p.fuv, p.uv); parts[slot] = { file, p, g, meshes: mats.map((m, i) => add(g, m, order + i, cast && !i)) };
   };
 
-  let state = null, last = null;
+  let state = null, last = null, faceImage = null;
   const drape = slot => { const q = parts[slot]; if (!q || !last) return; const w = last.put(attach(B, last.rest, q.p), q.p.wi, q.p.wv); pour(q.g, w, normals(w, q.p.fv)); if (slot === 'hair') tuck(); };
   // hair under a hat's crown is not drawn
   let hatOn = false, full = false; const hatLine = (y, z) => y > BRIM[0] - (full ? 0.11 : 0) + BRIM[1] * z ? 1 : 0; // fuller hair is cut a little lower, so it does not come through the brim
@@ -405,9 +410,13 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
     su.tone.value = lin(look.tone); su.meanTex.value = lin(mean); su.amount.value = dark === 'dark' ? 0.9 : 0.85;
     const hc = lin(look.hairColor); hu.hc.value = hc; su.hairCol.value = hc; const curl = COILS[look.hair]; coilM.visible = !!curl; if (curl) { ku.len.value = curl[0]; ku.density.value = curl[1]; } su.hairAmt.value = look.hair === 'none' ? 0 : look.hair === 'buzz' ? 0.86 : 0.8;
     browMat.color = hc.clone().multiplyScalar(0.7);
-    const k = JSON.stringify(person);
+    // someone's own face, from their photo: the skin goes on here, the shape below
+    const own = look.likeness; iu.irisOn.value = own?.iris ? 1 : 0; if (own?.iris) iu.iris.value = lin(own.iris); su.faceOn.value = own?.image ? 1 : 0; parts.brows.meshes.forEach(x => (x.visible = !own?.image)); lashMat.opacity = own?.image ? 0.35 + 0.65 * person.female : 1;
+    if (own?.image && faceImage !== own.image) { faceImage = own.image; su.faceMap.value?.dispose(); const x = new THREE.Texture(own.image); x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 8; x.needsUpdate = true; su.faceMap.value = x; su.faceBox.value.set(...own.box); }
+    if (own?.image) { const a = lin(look.tone), b = lin(own.tone); su.faceTint.value.setRGB(a.r / b.r, a.g / b.g, a.b / b.b); }
+    const k = JSON.stringify([person, own?.shape]);
     if (k !== state) {
-      state = k; const f = fit(B, person); last = { ...f, put: null, height: person.height / 100 };
+      state = k; const f = fit(B, person); if (own?.shape) { await reshape(B, f.rest, own.shape); f.m = measure(B, f.rest, person.height); } last = { ...f, put: null, height: person.height / 100 };
       poses = new Map(); wide = 0; pose();
     }
     await dress();
@@ -450,7 +459,7 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   canvas.addEventListener('wheel', e => { e.preventDefault(); go.zoom -= e.deltaY * 0.0012; lim(); wake(); }, { passive: false });
   const near = a => { const t = Math.PI * 2; return a + Math.round((go.yaw - a) / t) * t; };
   return {
-    garment, show, wear, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, get last() { return last; },
+    garment, show, wear, body: B, picture, extent, mark, room: id => rooms.get(id), set onFrame(f) { onFrame = f; }, get last() { return last; },
     // for checking, cm: length of cloth going round a worn garment at a level, its outline, and the girth of the body there
     girth(shape, level) {
       const o = worn.find(o => o.userData.shape === shape)?.userData; if (!o) return null; const { x, g } = o, y = (last.m.levels[level] - last.m.floor) * last.m.scale / 100, use = v => g.main[v] !== 1 && g.main[v] !== 2; let run = 0;

@@ -3,6 +3,7 @@ import { createFigure } from './view.js';
 import { SLEEVED, SLEEVES, sleeveOf, SHAPES, CATS, PATTERNS, SAMPLES, clash } from './garments.js';
 import { api, keyFrom } from './api.js';
 import * as photo from './photo.js';
+import * as you from './you.js';
 import { outline, fitted, shaped, bare } from './real.js';
 import { POINTS, kindOf, pointsFor } from './fit.js';
 import { LETTERS, CHARTS, CUTS, sizable } from './sizes.js';
@@ -27,9 +28,9 @@ const FACES = [['Face A', [0.34, 0.33, 0.33]], ['Face B', [0.1, 0.1, 0.8]], ['Fa
 const TONES = ['#f0cdb4', '#e4b795', '#d6a27d', '#c48c66', '#ad7550', '#925d3d', '#784a30', '#5f3a27', '#48291c', '#341d15'];
 const HAIRS = [['short01', 'Textured crop'], ['short02', 'Short, brushed'], ['short04', 'Swept back'], ['culturalibre_hair_02', 'Quiff'], ['short03', 'Side fringe'], ['curtains_short', 'Curtains, short'], ['curtains', 'Curtains, longer'], ['coils', 'Short coils'], ['afro', 'Afro'], ['toigo_curled_under_bob', 'Bob'], ['toigo_blunt_bob_with_bangs', 'Bob with fringe'], ['long01', 'Long, straight'], ['ponytail01', 'Ponytail'], ['braid01', 'Side braid'], ['elvs_reverse_french_braid_bun', 'Braided bun'], ['buzz', 'Buzz cut'], ['none', 'No hair']];
 const HAIRCOL = [['#15100e', 'Black'], ['#2b1b13', 'Dark brown'], ['#4a2e1e', 'Brown'], ['#76492b', 'Chestnut'], ['#8c3f22', 'Auburn'], ['#b8895a', 'Dark blonde'], ['#dcbd8b', 'Light blonde'], ['#8f8d8b', 'Grey'], ['#dedbd6', 'White']];
-const STEPS = ['welcome', 'gender', ...Object.keys(ASK), 'extra', 'look', 'review', 'done'];
+const STEPS = ['welcome', 'gender', 'height', 'you', ...Object.keys(ASK).slice(1), 'extra', 'look', 'review', 'done'];
 
-const fresh = () => ({ step: 'welcome', consent: false, unit: 'metric', gender: null, body: {}, build: 'average', face: 0, tone: TONES[2], hair: null, hairColor: HAIRCOL[1][0], confirmed: false, items: null, on: [] });
+const fresh = () => ({ step: 'welcome', consent: false, unit: 'metric', gender: null, body: {}, build: 'average', face: 0, tone: TONES[2], hair: null, hairColor: HAIRCOL[1][0], confirmed: false, like: null, guess: null, items: null, on: [] });
 let S = fresh(), fig = null, timer = 0, back = null, canSave = true;
 
 // Everything is saved to the person's own account, a moment after each change.
@@ -53,13 +54,19 @@ const say = (k, v) => (k === 'height' && imp() ? (i => `${Math.floor(i / 12)} ft
 const read = s => { const v = parseFloat(String(s).replace(',', '.')); return isFinite(v) && v > 0 ? v : null; };
 
 /* figure */
-const person = () => { const g = S.gender || 'woman', [h, w] = TYPICAL[g]; return { female: GENDERS[g][1], muscle: BUILDS[S.build][1], face: FACES[S.face][1], height: S.body.height || h, weight: S.body.weight || (S.body.height ? w * (S.body.height / h) ** 2 : w), ...Object.fromEntries(['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => S.body[k]).map(k => [k, S.body[k]])) }; };
-const look = () => ({ tone: S.tone, hair: S.hair || (S.gender === 'man' ? 'short01' : S.gender === 'neutral' ? 'short03' : 'toigo_curled_under_bob'), hairColor: S.hairColor });
+// what the full-length photo says about a size, brought to the height now typed. Typed sizes always win.
+const seen = k => { const g = S.guess; if (!g?.sizes[k]) return null; const q = (S.body.height || g.height) / g.height; return g.sizes[k] * (k === 'weight' ? q * q : q); };
+const person = () => { const g = S.gender || 'woman', [h, w] = TYPICAL[g], B = Object.fromEntries([...Object.keys(ASK), ...Object.keys(EXTRA)].map(k => [k, S.body[k] || seen(k)])); return { female: GENDERS[g][1], muscle: BUILDS[S.build][1], face: FACES[S.face][1], height: S.body.height || h, weight: B.weight || (S.body.height ? w * (S.body.height / h) ** 2 : w), ...Object.fromEntries(['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => B[k]).map(k => [k, B[k]])) }; };
+const look = () => ({ tone: S.tone, hair: S.hair || (S.gender === 'man' ? 'short01' : S.gender === 'neutral' ? 'short03' : 'toigo_curled_under_bob'), hairColor: S.hairColor, ...ownFace() });
+// The person's own face. The finished picture is fetched once from their account; a face being tried is shown before it is kept.
+let kept = { v: 0, image: null };
+const ownFace = () => { const t = W.like?.trial; if (t) return { likeness: { ...t.like, image: t.image }, tone: t.like.tone, ...(t.hair && { hair: t.hair }), hairColor: t.hairColor || S.hairColor }; return S.like ? { likeness: { ...S.like, image: kept.v === S.like.v ? kept.image : null } } : {}; };
+async function faceIn() { if (!S.like || kept.v === S.like.v) return; const v = S.like.v, q = await fetch('/api/photo/likeness/face?v=' + v); if (!q.ok && q.status !== 404) throw new Error('face ' + q.status); kept = { v, image: q.ok ? await photo.open(await q.blob(), 1024, true) : null }; }
 let busy = false, again = false;
 async function refresh() {
   if (!fig) return; if (busy) { again = true; return; }
   busy = true;
-  try { const on = S.step === 'done' ? wearing() : []; await Promise.all(on.map(cloth)); await fig.show(person(), look(), on.map(dressed)); $('load').hidden = true; tags(); if (S.step === 'review' || S.step === 'extra') facts(); }
+  try { const on = S.step === 'done' ? wearing() : []; await Promise.all([faceIn(), ...on.map(cloth)]); await fig.show(person(), look(), on.map(dressed)); $('load').hidden = true; tags(); if (S.step === 'review' || S.step === 'extra') facts(); if (S.step === 'you') document.querySelectorAll('[data-read]').forEach(x => { const k = x.dataset.read; if (!S.body[k] && !seen(k)) x.parentNode.previousSibling.textContent = say(k, fig.last.m[k]); }); }
   catch (e) { console.error(e); $('load').hidden = false; $('load').textContent = 'Part of the figure did not load. Check your connection, then change any setting to try again.'; }
   busy = false; if (again) { again = false; refresh(); }
 }
@@ -80,7 +87,7 @@ function place(v) {
 /* small builders: all text goes in as text */
 const el = (t, p = {}, ...kids) => { const e = document.createElement(t); for (const k in p) k.startsWith('on') ? e.addEventListener(k.slice(2), p[k]) : k in e && k !== 'list' ? (e[k] = p[k]) : e.setAttribute(k, p[k]); e.append(...kids.flat().filter(x => x != null)); return e; };
 const press = (b, on) => (b.setAttribute('aria-pressed', on), b);
-const go = s => { S.step = s; save(); draw(true); };
+const go = s => { if (s !== 'you') W.like = null; S.step = s; save(); draw(true); };
 const nav = (next, label = 'Next', off = false) => { const i = STEPS.indexOf(S.step), prev = back || STEPS[i - 1]; return el('div', { className: 'go' }, i > 1 && !back ? el('button', { className: 'btn', id: 'back', onclick: () => go(prev) }, 'Back') : null, el('button', { className: 'btn main', id: 'next', disabled: off, onclick: next }, back ? 'Done' : label)); };
 const after = s => () => { const b = back; back = null; go(b || s); };
 const title = t => el('h1', { tabIndex: -1 }, t);
@@ -99,15 +106,15 @@ function doubt(k, v) {
 }
 
 function ask(k) {
-  const a = ASK[k], note = el('p', { className: 'warn', role: 'status' }), v = S.body[k]; let val = v ?? null;
-  const check = () => { const d = val == null ? null : doubt(k, val); note.textContent = d?.text || ''; const n = $('next'); if (n) n.disabled = val == null || !!d?.stop; if (val != null && !d?.stop) { S.body[k] = val; save(); soon(); } };
+  const a = ASK[k], note = el('p', { className: 'warn', role: 'status' }), v = S.body[k], est = seen(k) || (k !== 'height' && S.guess && fig?.last?.m[k]), from = est ? `Your photo suggests about ${say(k, est)}. Type yours if you know it, or leave it empty to use this.` : ''; let val = v ?? null;
+  const check = () => { const d = val == null ? null : doubt(k, val); note.textContent = d?.text || (val == null ? from : ''); note.className = d ? 'warn' : 'soft'; const n = $('next'); if (n) n.disabled = (val == null && !from) || !!d?.stop; if (val == null && from && S.body[k]) { delete S.body[k]; save(); soon(); } if (val != null && !d?.stop) { S.body[k] = val; save(); soon(); } };
   const next = () => { if (!$('next').disabled) after(STEPS[STEPS.indexOf(k) + 1])(); };
   const box = (id, value, u, on, ph) => el('label', {}, el('input', { id, type: 'text', inputMode: 'decimal', autocomplete: 'off', value, placeholder: ph, 'aria-label': `${a.t} in ${u}`, oninput: on, onkeydown: e => e.key === 'Enter' && next() }), u);
   let fields;
   if (k === 'height' && imp()) { const i = v ? Math.round(v / 2.54) : null; const on = () => { const f = read($('q-ft').value), n = read($('q-in').value) || 0; val = f ? (f * 12 + n) * 2.54 : null; check(); }; fields = [box('q-ft', i ? Math.floor(i / 12) : '', 'ft', on, '5'), box('q-in', i ? i % 12 : '', 'in', on, '6')]; }
-  else { const typical = fig?.last?.m[k] ?? TYPICAL[S.gender || 'woman'][k === 'weight' ? 1 : 0]; fields = [box('q-' + k, v ? r1(out(k, v)) : '', unitOf(k), e => { val = read(e.target.value); if (val != null) val = inn(k, val); check(); }, String(Math.round(out(k, typical))))]; }
+  else { const typical = est || fig?.last?.m[k] || TYPICAL[S.gender || 'woman'][k === 'weight' ? 1 : 0]; fields = [box('q-' + k, v ? r1(out(k, v)) : '', unitOf(k), e => { val = read(e.target.value); if (val != null) val = inn(k, val); check(); }, String(Math.round(out(k, typical))))]; }
   setTimeout(check);
-  return [title(a.t), el('p', { className: 'soft' }, a.how), units(() => draw()), el('div', { className: 'field' }, fields), note, nav(next, 'Next', v == null)];
+  return [title(a.t), el('p', { className: 'soft' }, a.how), units(() => draw()), el('div', { className: 'field' }, fields), note, nav(next, 'Next', v == null && !from)];
 }
 
 const PANEL = {
@@ -123,21 +130,57 @@ const PANEL = {
   look: () => { const pick = (k, v, b) => press(b, (k === 'hair' ? look().hair : S[k]) === v), set = (k, v) => () => { S[k] = v; save(); const y = document.querySelector('.panel').scrollTop, id = document.activeElement?.id; draw(); document.querySelector('.panel').scrollTop = y; $(id)?.focus({ preventScroll: true }); refresh(); };
     return [title('Make it look like you'),
       el('h2', {}, 'Build'), el('div', { className: 'opts two' }, Object.entries(BUILDS).map(([k, [n]]) => pick('build', k, el('button', { className: 'opt', id: 'b-' + k, onclick: set('build', k) }, n)))),
-      el('h2', {}, 'Skin tone'), el('div', { className: 'sw' }, TONES.map((c, i) => pick('tone', c, el('button', { id: 't-' + i, 'aria-label': `Skin tone ${i + 1} of ${TONES.length}, light to dark`, style: '--c:' + c, onclick: set('tone', c) })))),
-      el('h2', {}, 'Face shape'), el('div', { className: 'opts two' }, FACES.map(([n], i) => pick('face', i, el('button', { className: 'opt', id: 'f-' + i, onclick: set('face', i) }, n)))),
+      el('h2', {}, 'Skin tone'), el('div', { className: 'sw' }, [...(S.like ? [S.like.tone] : []), ...TONES].map((c, i) => pick('tone', c, el('button', { id: 't-' + i, 'aria-label': S.like ? (i ? `Skin tone ${i} of ${TONES.length}, light to dark` : 'Skin tone from your photo') : `Skin tone ${i + 1} of ${TONES.length}, light to dark`, style: '--c:' + c, onclick: set('tone', c) })))),
+      ...(S.like ? [el('h2', {}, 'Face'), el('p', { className: 'small', style: 'margin:0' }, 'The face comes from your selfie.')] : [el('h2', {}, 'Face shape'), el('div', { className: 'opts two' }, FACES.map(([n], i) => pick('face', i, el('button', { className: 'opt', id: 'f-' + i, onclick: set('face', i) }, n))))]), el('button', { className: 'link', id: 'to-you', onclick: () => { back ||= 'look'; go('you'); } }, S.like ? 'Change or remove my face' : 'Use a selfie for the face'),
       el('h2', {}, 'Hair style'), el('div', { className: 'opts two' }, HAIRS.map(([k, n]) => pick('hair', k, el('button', { className: 'opt', id: 'h-' + k, onclick: set('hair', k) }, n)))),
       el('h2', {}, 'Hair colour'), el('div', { className: 'sw' }, HAIRCOL.map(([c, n], i) => pick('hairColor', c, el('button', { id: 'c-' + i, 'aria-label': n, title: n, style: '--c:' + c, onclick: set('hairColor', c) })))),
       nav(after('review'))]; },
+  you: () => youPanel(),
   review: () => [title('Does this look right?'), el('p', { className: 'soft' }, 'Turn it all the way round and zoom in. Change anything that seems off.'), el('div', { id: 'facts' }),
-    el('button', { className: 'link', id: 'to-look', onclick: () => { back = 'review'; go('look'); } }, 'Change build, skin, face or hair'), el('button', { className: 'link', id: 'to-g', onclick: () => { back = 'review'; go('gender'); } }, 'Change starting figure'),
+    el('button', { className: 'link', id: 'to-look', onclick: () => { back = 'review'; go('look'); } }, 'Change build, skin, face or hair'), el('button', { className: 'link', id: 'to-you', onclick: () => { back = 'review'; go('you'); } }, S.like ? 'Change my face or my full-length photo' : 'Make the face look like me, from a selfie'), el('button', { className: 'link', id: 'to-g', onclick: () => { back = 'review'; go('gender'); } }, 'Change starting figure'),
     el('div', { className: 'go' }, el('button', { className: 'btn main', id: 'next', onclick: () => { S.confirmed = true; go('done'); refresh(); } }, S.confirmed ? 'Back to the wardrobe' : 'Yes, this is my figure'))],
   done: () => (W.people ? people() : W.add ? adding() : W.edit ? itemForm() : wardrobe()),
 };
 function wipe() {
   const box = el('div', {}), first = () => box.replaceChildren(el('button', { className: 'link red', id: 'del', onclick: second }, A.user?.owner ? 'Delete all my data' : 'Delete all my data and close my account'));
   const second = () => { box.replaceChildren(el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, el('button', { className: 'btn', id: 'del-yes', style: 'background:#b3261e;color:#fff', onclick: async e => { e.target.disabled = true; e.target.textContent = 'Deleting…'; clearTimeout(saver); A.dirty = false; await A.saving; let r; try { r = await api('DELETE', 'account'); } catch (x) { box.replaceChildren(el('p', { className: 'warn', role: 'alert' }, 'Nothing was deleted. ' + x.message), el('button', { className: 'btn', onclick: second }, 'Try again')); return; }
-    tex.clear(); if (!r.kept) A.user = null; else A.rev++; S = fresh(); if (r.kept) { S.consent = true; S.step = 'gender'; } back = null; Object.assign(W, { q: '', cat: 'all', tint: '', edit: null, note: r.kept ? '' : 'Everything has been deleted, and your account is closed.' }); draw(true); refresh(); fig?.reset(); } }, 'Delete everything'), el('button', { className: 'btn', id: 'del-no', onclick: first }, 'Keep it'))); $('del-no').focus(); };
+    tex.clear(); kept = { v: 0, image: null }; if (!r.kept) A.user = null; else A.rev++; S = fresh(); if (r.kept) { S.consent = true; S.step = 'gender'; } back = null; Object.assign(W, { q: '', cat: 'all', tint: '', edit: null, note: r.kept ? '' : 'Everything has been deleted, and your account is closed.' }); draw(true); refresh(); fig?.reset(); } }, 'Delete everything'), el('button', { className: 'btn', id: 'del-no', onclick: first }, 'Keep it'))); $('del-no').focus(); };
   first(); return box;
+}
+
+/* the person's own face and proportions, from photos that stay on this device */
+const PRIVATE = 'Your photos stay on this device. They are not uploaded, and no AI service sees them.';
+// takes the face, its picture and the sizes read from photos out of the account
+function likeOff(done) {
+  const box = el('div', {}), first = () => box.replaceChildren(el('button', { className: 'link red', id: 'like-del', onclick: second }, 'Remove my likeness')), second = () => { box.replaceChildren(el('p', { className: 'small' }, 'This takes the face, and anything read from your photos, out of your account. Sizes you typed stay.'), el('div', { style: 'display:flex;gap:10px' }, el('button', { className: 'btn', id: 'like-yes', style: 'background:#b3261e;color:#fff', onclick: async e => {
+    e.target.disabled = true; try { await api('DELETE', 'photo/likeness'); } catch (x) { box.replaceChildren(el('p', { className: 'warn', role: 'alert' }, 'Nothing was removed. ' + x.message)); return; }
+    if (S.like && S.tone === S.like.tone) S.tone = TONES[2]; S.like = S.guess = null; kept = { v: 0, image: null }; W.like = null; W.note = 'Your likeness has been removed.'; save(); await push(); draw(true); refresh(); } }, 'Remove'), el('button', { className: 'btn', id: 'like-no', onclick: first }, 'Keep it'))); $('like-no').focus(); }; first(); return box;
+}
+const picker = (id, name, hint, on, cam) => { const i = el('input', { type: 'file', accept: 'image/*', id, 'aria-label': name, onchange: () => i.files[0] && on(i.files[0]) }); if (cam) i.setAttribute('capture', cam); return el('div', { className: 'drop' }, el('span', {}, name, el('small', {}, hint)), i); };
+const working = async (t, f) => { const D = W.like; D.doing = t; D.error = ''; draw(); await new Promise(r => setTimeout(r, 60)); try { await f(D); } catch (e) { console.error(e); D.error = /^[A-Z].*[.]$/.test(e.message) ? e.message : 'That did not work. Check your connection and try again.'; } if (W.like !== D) return; D.doing = ''; draw(); refresh(); };
+function youPanel() {
+  const D = (W.like ??= {}), next = () => { W.like = null; after('weight')(); refresh(); }, err = el('p', { className: 'warn', role: 'alert' }, D.error || '');
+  if (D.doing) return [title(D.trial || S.like ? 'One moment' : 'Making the face'), el('p', { className: 'wait', role: 'status' }, D.doing)];
+  const SHAPING = 'Shaping the face and laying on the skin. This can take half a minute.', shape = async (D, n) => { const t = await you.make(D.got, n, D.turned, fig, person(), HAIRCOL); D.n = n; D.trial = t; if (W.like === D) fig.look(1); }, build = n => working(SHAPING, D => shape(D, n));
+  const start = f => { if (!$('is-me').checked) { err.textContent = 'Please tick the box first.'; $('is-me').focus(); return; } if (!fig) { err.textContent = 'The figure is still loading. Try again in a moment.'; return; } D.trial = D.got = null; D.turned = false; working('Finding your face. The first time takes a little longer.', async D => { D.got = await you.read(f); if (D.got.who.length < 2 && W.like === D) { D.doing = SHAPING; draw(); await new Promise(r => setTimeout(r, 60)); await shape(D, 0); } }); };
+  if (D.trial) { const t = D.trial, chosen = t.hair || look().hair; return [title('Is this you?'), el('p', { className: 'soft' }, 'Turn the figure and zoom in. Hair is the closest ready-made style, so pick the one most like yours.'), ...t.notes.map(n => el('p', { className: 'warn' }, n)), err,
+    el('h2', {}, 'Hair style'), el('div', { className: 'opts two' }, HAIRS.map(([k, n]) => press(el('button', { className: 'opt', id: 'h-' + k, onclick: () => { t.hair = k; const y = document.querySelector('.panel').scrollTop; draw(); document.querySelector('.panel').scrollTop = y; $('h-' + k).focus({ preventScroll: true }); refresh(); } }, n), chosen === k))),
+    el('button', { className: 'link', id: 'turned', onclick: () => { D.turned = !D.turned; build(D.n); } }, D.turned ? 'Turn it back the way it was' : 'Left and right are swapped'), el('button', { className: 'link', id: 'again', onclick: () => { W.like = {}; draw(true); refresh(); } }, 'Try another photo'),
+    el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: () => { W.like = {}; draw(true); refresh(); } }, 'Cancel'), el('button', { className: 'btn main', id: 'next', onclick: () => working('Keeping your face', async D => { const v = Date.now(); await api('PUT', 'photo/likeness/face', await photo.toBlob(t.image, true, 0.92)); kept = { v, image: t.image }; S.like = { ...t.like, v }; if (S.guess?.head) S.like.shape = { ...S.like.shape, size: S.guess.head }; S.tone = t.like.tone; if (t.hair) S.hair = t.hair; if (t.hairColor) S.hairColor = t.hairColor; W.like = {}; save(); draw(true); refresh(); }) }, 'Yes, keep it'))]; }
+  if (D.got?.who.length > 1) return [title('Which one is you?'), el('p', { className: 'soft' }, 'Only the face you choose is used.'), err, el('div', { className: 'grid faces' }, D.got.who.map((w, i) => el('button', { className: 'opt', id: 'who-' + i, 'aria-label': `Face ${i + 1} of ${D.got.who.length}`, onclick: () => build(i) }, w.pic))), el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: () => { W.like = {}; draw(true); } }, 'Cancel'))];
+  if (!S.like || D.redo) return [title(D.redo ? 'Use a different selfie' : 'Want it to look like you?'), el('p', { className: 'soft' }, 'Add a selfie and the figure gets your face. This is optional, and you can do it later.'), el('p', {}, PRIVATE + ' Only the finished face is kept, in your private account, and you can remove it at any time.'),
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', id: 'is-me', checked: !!D.me, onchange: e => { D.me = e.target.checked; err.textContent = ''; } }), el('span', {}, 'This is a photo of me, I am 18 or older, and I agree to the finished face being kept in my account.')),
+    picker('selfie', 'Add a selfie', 'Take a photo or choose one', start), err, el('p', { className: 'small' }, 'Best: look straight at the camera with a relaxed face, in even light such as facing a window. Hair off the forehead, no glasses or cap.'), D.redo ? el('div', { className: 'go' }, el('button', { className: 'btn', id: 'back', onclick: () => { W.like = {}; draw(true); } }, 'Cancel')) : nav(next, 'Skip this')];
+  // the full-length photo is only offered once there is a face
+  const g = S.guess, seeing = (f, k) => working(k === 'side' ? 'Reading the side view' : 'Reading your proportions. The first time takes a little longer.', async D => { const s = await you.stand(f, k); D[k] = s; measureUp(); if (k === 'front') fig.look(0); }), loose = D.loose ?? g?.loose ?? true;
+  const measureUp = () => { if (!D.front) return; const q = you.body(D.front, D.side, person(), D.loose ?? g?.loose ?? true); S.guess = { ...q, height: person().height, loose: D.loose ?? g?.loose ?? true }; if (q.head) S.like = { ...S.like, shape: { ...S.like.shape, size: q.head } }; save(); };
+  return [title('Your face is on the figure'), el('p', { className: 'soft' }, g ? 'Your proportions were read from the photo. Sizes you type always win, and you can change any of them now or later.' : 'Now add a full-length photo, if you like, and the body gets your proportions. This is optional too.'),
+    g ? el('dl', { className: 'read' }, Object.keys({ ...ASK, ...EXTRA }).filter(k => k !== 'height').flatMap(k => [el('dt', {}, k === 'weight' ? 'Weight' : (ASK[k] || EXTRA[k]).t), el('dd', {}, S.body[k] ? say(k, S.body[k]) : seen(k) ? say(k, seen(k)) : '…'), el('dd', {}, el('small', { 'data-read': k }, S.body[k] ? 'typed by you' : g.how[k] === 'seen' ? 'measured' : 'estimate'))])) : null,
+    el('div', { className: 'seg worn', role: 'group', 'aria-label': 'Clothes in the photo' }, [[true, 'Loose clothes'], [false, 'Close-fitting clothes']].map(([v, n]) => press(el('button', { id: v ? 'loose' : 'close', onclick: () => { D.loose = v; if (D.front) measureUp(); else if (g) { D.error = 'Add the photo again to read it that way.'; } draw(); refresh(); } }, n), loose === v))),
+    picker('tall', g ? 'Use another full-length photo' : 'Add a full-length photo', 'From the front, head to toe, arms a little away from the body', f => seeing(f, 'front')), g && D.front ? picker('tall-side', D.side ? 'Use another side view' : 'Add a side view', 'Optional. It shows how deep the body is', f => seeing(f, 'side')) : null, err,
+    el('p', { className: 'small' }, PRIVATE + ' Only the sizes are kept. Stand straight with the phone at waist height, about 3 metres away. Loose clothes hide the body, so chest, waist, hips and weight are then estimates.'),
+    el('button', { className: 'link', id: 'reface', onclick: () => { W.like = { redo: true }; S.like && draw(true); } }, 'Use a different selfie'), likeOff(),
+    g && !back ? el('button', { className: 'link', id: 'quick', onclick: () => { W.like = null; go('look'); refresh(); } }, 'Use these sizes and skip the questions') : null, nav(next, g ? 'Check each size' : 'Continue')].filter(Boolean);
 }
 
 /* wardrobe */
@@ -198,7 +241,7 @@ function wardrobe() {
     el('div', { id: 'sizes' }), el('div', { className: 'find' }, el('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search your wardrobe', value: W.q, oninput: e => { W.q = e.target.value; list(); } }),
       el('select', { id: 'tint', 'aria-label': 'Filter by colour', onchange: e => { W.tint = e.target.value; list(); } }, el('option', { value: '' }, 'Any colour'), TINTS.filter(t => have.has(t)).map(t => el('option', { value: t, selected: W.tint === t }, t)))),
     el('div', { className: 'chips', role: 'group', 'aria-label': 'Filter by category' }, cats.map(c => press(el('button', { id: 'k-' + c, onclick: e => { W.cat = c; [...e.target.parentNode.children].forEach(b => press(b, b === e.target)); list(); } }, c === 'all' ? 'All' : c === 'dresses' ? 'Dresses' : CATS[c]), W.cat === c))),
-    el('div', { id: 'list' }), el('h2', {}, 'Your figure and data'), el('button', { className: 'link', id: 'edit', onclick: () => { go('review'); refresh(); } }, 'Edit my figure'), el('p', { className: 'small', style: 'margin:0' }, 'Your clothes stay in the wardrobe while you change the figure. Deleting removes every measurement, photo, item and choice from your account, and cannot be undone.'), wipe(),
+    el('div', { id: 'list' }), el('h2', {}, 'Your figure and data'), el('button', { className: 'link', id: 'edit', onclick: () => { go('review'); refresh(); } }, 'Edit my figure'), el('p', { className: 'small', style: 'margin:0' }, 'Your clothes stay in the wardrobe while you change the figure. Deleting removes every measurement, photo, item and choice from your account, and cannot be undone.'), S.like || S.guess ? likeOff() : null, wipe(),
     el('p', { className: 'small', style: 'margin:14px 0 0' }, 'Signed in as ' + A.user.name), A.user.owner ? el('button', { className: 'link', id: 'people', onclick: () => { W.people = {}; draw(true); } }, 'People and invitations') : null, el('button', { className: 'link', id: 'out', onclick: async () => { await push(); await api('POST', 'logout').catch(() => {}); location.reload(); } }, 'Sign out'),
     el('div', { className: 'go bar' }, el('p', { id: 'note', role: 'status' }, W.note), el('button', { className: 'btn', id: 'off', onclick: async () => { S.on = []; W.note = 'Everything is off.'; save(); marks(); await refresh(); } }, 'Take all off'))].filter(Boolean);
 }
@@ -361,7 +404,7 @@ function join() {
     const set = async () => { if ($('password').value !== $('again').value) throw new Error('The two passwords are not the same.'); await api('POST', 'join', { code: W.code, name: $('name').value, key: await keyFrom($('name').value, $('password').value), agreed: true }); history.replaceState(null, '', '/'); W.code = ''; await into(); };
     const F = [field('name', r.resets ? 'Your name here' : 'Choose a name to sign in with', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, value: r.resets || '', readOnly: !!r.resets }), field('password', 'Choose a password, at least 10 characters', { type: 'password', autocomplete: 'new-password', minLength: 10 }), field('again', 'Type it once more', { type: 'password', autocomplete: 'new-password' })], end = [el('p', { id: 'err', className: 'warn', role: 'alert' })];
     if (r.resets) return box.replaceChildren(form(set, ...F, ...end, el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Set new password')));
-    box.replaceChildren(el('p', {}, 'Answer a few short questions, get a 3D figure with your proportions, then add your own clothes from photos.'), el('h2', {}, 'What is kept, and why'), el('ul', {}, ...['Your measurements and choices, to shape the figure.', 'Photos of your clothes and the details found in them, to build your wardrobe.', 'Your name here and a scrambled form of your password, to sign you in.'].map(t => el('li', {}, t))),
+    box.replaceChildren(el('p', {}, 'Answer a few short questions, get a 3D figure with your proportions, then add your own clothes from photos.'), el('h2', {}, 'What is kept, and why'), el('ul', {}, ...['Your measurements and choices, to shape the figure.', 'Photos of your clothes and the details found in them, to build your wardrobe.', 'Only if you add a selfie: the finished face of your figure. The selfie itself never leaves your device.', 'Your name here and a scrambled form of your password, to sign you in.'].map(t => el('li', {}, t))),
       el('p', {}, 'They are stored in the app owner’s Cloudflare account and shown only to you when you are signed in. The person who runs the app controls that storage. You can delete any item, any photo or everything at any time.'),
       el('h2', {}, 'Who looks at your clothes photos'), el('p', {}, 'Each photo you add is sent to Claude, made by Anthropic, to find the details. If Claude is not available it is sent to Google’s Gemini on its free plan. On that plan Google may use the photo to improve its products, and people may review it. So leave out faces, addresses and anything private.'),
       el('p', { className: 'small' }, 'The figure shows how things look. It does not tell you whether a garment will fit.'), form(set, ...F, tick('I am 18 or older.'), tick('I agree to my measurements and clothes photos being kept and used in this way.'), ...end, el('button', { className: 'btn main wide', id: 'next', type: 'submit' }, 'Create my account')), back2);
@@ -382,7 +425,7 @@ function facts() {
   if (S.step === 'extra') { document.querySelectorAll('[data-est]').forEach(i => (i.placeholder = `about ${r1(Math.round(out(i.dataset.est, m[i.dataset.est])))}`)); return; }
   const box = $('facts'); if (!box) return;
   const edit = k => el('button', { className: 'link', id: 'e-' + k, style: 'padding:0;min-height:28px', 'aria-label': 'Edit ' + (ASK[k] || EXTRA[k]).t, onclick: () => { back = 'review'; go(EXTRA[k] ? 'extra' : k); } }, 'Edit');
-  const rows = [...Object.keys(ASK), ...Object.keys(EXTRA)].flatMap(k => [el('dt', {}, { height: 'Height', weight: 'Weight', chest: 'Chest or bust' }[k] || (ASK[k] || EXTRA[k]).t), el('dd', {}, S.body[k] ? say(k, S.body[k]) : k === 'height' ? say(k, person().height) : say(k, m[k])), el('dd', {}, S.body[k] ? '' : el('small', {}, 'estimate '), edit(k))]);
+  const rows = [...Object.keys(ASK), ...Object.keys(EXTRA)].flatMap(k => [el('dt', {}, { height: 'Height', weight: 'Weight', chest: 'Chest or bust' }[k] || (ASK[k] || EXTRA[k]).t), el('dd', {}, S.body[k] ? say(k, S.body[k]) : k === 'height' ? say(k, person().height) : say(k, m[k])), el('dd', {}, S.body[k] ? '' : el('small', {}, seen(k) ? 'from photo ' : 'estimate '), edit(k))]);
   const off = ['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => S.body[k] && Math.abs(m[k] - S.body[k]) > 2);
   box.replaceChildren(el('dl', {}, rows), units(() => { draw(); }), off.length ? el('p', { className: 'warn', style: 'margin-top:12px' }, 'The figure could not match everything exactly. It shows ' + off.map(k => `${(ASK[k] || EXTRA[k]).t.toLowerCase()} at ${say(k, m[k])}`).join(', ') + '.') : '');
 }
@@ -391,7 +434,7 @@ function draw(move) {
   const i = STEPS.indexOf(S.step), p = $('panel');
   p.replaceChildren(...(i > 0 && i < STEPS.length - 1 && !back ? [el('div', { className: 'step', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': 0, 'aria-valuemax': STEPS.length - 2, 'aria-valuenow': i }, el('i', { style: `width:${i / (STEPS.length - 2) * 100}%` }))] : []), ...PANEL[S.step]());
   $('sample').hidden = !!S.gender; if (fig?.last) { tags(); facts(); }
-  if (move) { document.querySelector('.panel').scrollTop = 0; const q = p.querySelector('input[type=text]'); (q && S.step !== 'extra' && S.step !== 'done' && matchMedia('(min-width:761px)').matches ? q : p.querySelector('h1')).focus({ preventScroll: true }); if (S.step === 'look') fig?.look(0.55); else if (S.step === 'review' || (S.step === 'done' && !W.edit && !W.seen)) { fig?.look(0); W.seen = S.step === 'done'; } }
+  if (move) { document.querySelector('.panel').scrollTop = 0; const q = p.querySelector('input[type=text]'); (q && S.step !== 'extra' && S.step !== 'done' && matchMedia('(min-width:761px)').matches ? q : p.querySelector('h1')).focus({ preventScroll: true }); if (S.step === 'look') fig?.look(0.55); else if (S.step === 'you') fig?.look(S.like && !W.like?.redo && !W.like?.trial ? (S.guess ? 0 : 0.8) : 0.8); else if (S.step === 'review' || (S.step === 'done' && !W.edit && !W.seen)) { fig?.look(0); W.seen = S.step === 'done'; } }
 }
 
 const act = { left: f => f.turn(-Math.PI / 4), right: f => f.turn(Math.PI / 4), front: f => f.face(0), side: f => f.face(Math.PI / 2), back: f => f.face(Math.PI), in: f => f.zoom(0.2), out: f => f.zoom(-0.2), face: f => { f.look(1); f.face(-0.25); }, reset: f => f.reset() };

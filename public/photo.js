@@ -73,6 +73,8 @@ let parser; const people = () => (parser ??= import('./lib/vision/vision_bundle.
 export async function clothes(c) {
   const s = await people(), r = s.segment(c), m = r.confidenceMasks[4], a = new Float32Array(m.getAsFloat32Array()), k = [1, 2, 3].map(i => r.confidenceMasks[i].getAsFloat32Array()); let skin = 0; for (let i = 0; i < a.length; i += 7) if (k[0][i] + k[1][i] + k[2][i] > 0.5) skin++; const o = { w: m.width, h: m.height, a, skin: skin * 7 / a.length }; r.close?.(); return o;
 }
+// Everything the parser sees, each as how surely a pixel is it: background, hair, body skin, face skin, clothes, other
+export async function parts(c) { const r = (await people()).segment(c), m = r.confidenceMasks, o = { w: m[0].width, h: m[0].height, a: m.map(q => new Float32Array(q.getAsFloat32Array())) }; r.close?.(); return o; }
 // The outline finder's small answer, at the size of the photo
 export function grown(m, w, h) { const a = new Float32Array(w * h); for (let y = 0; y < h; y++) { const fy = Math.min(N - 1.001, Math.max(0, (y + 0.5) / h * N - 0.5)), Y = fy | 0, g = fy - Y; for (let x = 0; x < w; x++) { const fx = Math.min(N - 1.001, Math.max(0, (x + 0.5) / w * N - 0.5)), X = fx | 0, f = fx - X, q = Y * N + X; a[y * w + x] = (m[q] * (1 - f) + m[q + 1] * f) * (1 - g) + (m[q + N] * (1 - f) + m[q + N + 1] * f) * g; } } return { w, h, a }; }
 

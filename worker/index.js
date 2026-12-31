@@ -22,7 +22,8 @@ async function open(req, db, user) { const t = secret(32); await db.prepare('INS
 async function who(req, db) { const t = token(req); return t ? db.prepare('SELECT u.id, u.name, u.owner, u.rev FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.expires > ?').bind(await sha(t), now()).first() : null; }
 async function drop(env, keys) { for (let i = 0; i < keys.length; i += 500) await env.PHOTOS.delete(keys.slice(i, i + 500)); for (let i = 0; i < keys.length; i += 50) await env.DB.batch(keys.slice(i, i + 50).map(k => env.DB.prepare('DELETE FROM photos WHERE key = ?').bind(k))); }
 const left = async (env, u) => { const r = await env.DB.prepare('SELECT COALESCE(SUM(looks), 0) AS everyone, COALESCE(SUM(CASE WHEN user = ?1 THEN looks END), 0) AS mine FROM usage WHERE day = ?2').bind(u.id, today()).first(); return Math.max(0, Math.min(env.PHOTOS_PER_PERSON_PER_DAY - r.mine, env.PHOTOS_PER_DAY - r.everyone)); };
-const ITEM = /^[a-z0-9-]{8,40}$/, KINDS = ['front', 'back', 'cut', 'cloth', 'print', 'wear', 'wearback'];
+const ITEM = /^[a-z0-9-]{8,40}$/, KINDS = ['front', 'back', 'cut', 'cloth', 'print', 'wear', 'wearback', 'face'];
+const FACE = 'likeness'; // the item that holds the finished face of someone's figure
 
 const routes = {
   // An invitation link makes one account, or sets a new password for the person it was made for
@@ -47,14 +48,14 @@ const routes = {
     need(u); const d = await read(req, 700_000), s = JSON.stringify(d.state); if (!d.state || typeof d.state !== 'object') throw new No(400, 'That could not be read.'); if ((d.state.items || []).length > +env.ITEMS_PER_PERSON + 40) throw new No(400, 'This wardrobe is full. Delete something first.');
     const r = await env.DB.prepare('UPDATE users SET state = ?, rev = rev + 1 WHERE id = ? AND rev = ?').bind(s, u.id, +d.rev || 0).run(); if (!r.meta.changes) throw new No(409, 'This wardrobe was changed on another device.');
     // photos of items that are no longer in the wardrobe go too
-    const keep = new Set((d.state.items || []).map(i => i.id)), all = await env.DB.prepare('SELECT key, item FROM photos WHERE user = ? AND created < ?').bind(u.id, now() - 3600).all(); await drop(env, all.results.filter(p => !keep.has(p.item)).map(p => p.key)); return json({ rev: (+d.rev || 0) + 1 });
+    const keep = new Set((d.state.items || []).map(i => i.id)); if (d.state.like) keep.add(FACE); const all = await env.DB.prepare('SELECT key, item FROM photos WHERE user = ? AND created < ?').bind(u.id, now() - 3600).all(); await drop(env, all.results.filter(p => !keep.has(p.item)).map(p => p.key)); return json({ rev: (+d.rev || 0) + 1 });
   },
   'PUT photo': async (req, env, u, [item, kind]) => {
-    need(u); if (!ITEM.test(item) || !KINDS.includes(kind)) throw new No(404, 'Not found.'); const b = await body(req, 3_000_000), type = kindOf(b); if (!type) throw new No(415, 'That is not a photo this app can keep.'); const key = `${u.id}/${item}/${kind}`;
+    need(u); if (!ITEM.test(item) || !KINDS.includes(kind) || (item === FACE) !== (kind === 'face')) throw new No(404, 'Not found.'); const b = await body(req, 3_000_000), type = kindOf(b); if (!type) throw new No(415, 'That is not a photo this app can keep.'); const key = `${u.id}/${item}/${kind}`;
     const n = await env.DB.prepare('SELECT COUNT(DISTINCT item) AS n FROM photos WHERE user = ? AND item <> ?').bind(u.id, item).first(); if (n.n >= +env.ITEMS_PER_PERSON) throw new No(400, 'This wardrobe is full. Delete something first.');
     await env.DB.prepare('INSERT OR REPLACE INTO photos (key, user, item, bytes, created) VALUES (?, ?, ?, ?, ?)').bind(key, u.id, item, b.byteLength, now()).run(); await env.PHOTOS.put(key, b, { httpMetadata: { contentType: type } }); return json({ ok: true });
   },
-  'GET photo': async (req, env, u, [item, kind]) => { need(u); if (!ITEM.test(item) || !KINDS.includes(kind)) throw new No(404, 'Not found.'); const o = await env.PHOTOS.get(`${u.id}/${item}/${kind}`); if (!o) throw new No(404, 'Not found.'); return new Response(o.body, { headers: { 'content-type': o.httpMetadata.contentType, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } }); },
+  'GET photo': async (req, env, u, [item, kind]) => { need(u); if (!ITEM.test(item) || !KINDS.includes(kind)) throw new No(404, 'Not found.'); const o = await env.PHOTOS.get(`${u.id}/${item}/${kind}`); if (!o) throw new No(404, 'Not found.'); return new Response(o.body, { headers: { 'content-type': o.httpMetadata.contentType, 'cache-control': kind === 'face' ? 'no-store' : 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } }); },
   'DELETE photo': async (req, env, u, [item, kind]) => { need(u); if (!ITEM.test(item) || (kind && !KINDS.includes(kind))) throw new No(404, 'Not found.'); await drop(env, kind ? [`${u.id}/${item}/${kind}`] : KINDS.map(k => `${u.id}/${item}/${k}`)); return json({ ok: true }); },
   'POST look': async (req, env, u) => {
     need(u); if (!(await left(env, u))) throw new No(429, 'Today’s limit for reading photos has been reached. You can fill in the details yourself, or try again tomorrow.');
