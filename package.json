@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node tools/start.mjs",
     "owner-link": "node tools/owner-link.mjs",
-    "test": "node test/api.mjs",
+    "test": "node test/api.mjs && node test/body.mjs",
     "deploy": "wrangler deploy",
     "deploy:stored": "node tools/deploy-stored.mjs"
   },
