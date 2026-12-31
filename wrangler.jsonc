@@ -1,5 +1,6 @@
 {
-  "name": "fit-check",
+  // The first part of the web address: app.YOUR-NAME.workers.dev
+  "name": "app",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],

@@ -67,8 +67,10 @@ npx wrangler secret put GEMINI_API_KEY
 The last two ask you to paste each key. `deploy` prints the address of your app. Make your owner account with that address:
 
 ```bash
-npm run owner-link -- --remote https://fit-check.YOUR-NAME.workers.dev
+npm run owner-link -- --remote https://app.YOUR-NAME.workers.dev
 ```
+
+`YOUR-NAME` is the name on your Cloudflare account's workers.dev address. You can change it in the dashboard under **Workers & Pages**.
 
 To invite someone, sign in, then choose **People and invitations** at the bottom of the wardrobe. To update the app later, run `npx wrangler deploy` again.
 
