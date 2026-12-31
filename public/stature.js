@@ -46,16 +46,16 @@ export async function stance(photo, parts) {
 /* ---------- from shares to sizes ---------- */
 
 // What each share is on the figure itself, found by running `stance` on pictures of it. [man, woman]
-const FIG = { shoulder: [0.190, 0.176], hip: [0.538, 0.538], hipSide: [0.537, 0.533], knee: [0.311, 0.307], kneeSide: [0.311, 0.299], arm: [0.314, 0.293], armSide: [0.332, 0.317], fore: [0.0425, 0.0395], wrist: [0.0285, 0.0245], face: [0.0905, 0.0888], facew: [0.0811, 0.082] };
+const FIG = { shoulder: [0.190, 0.1735], hip: [0.538, 0.538], hipSide: [0.537, 0.533], knee: [0.311, 0.307], kneeSide: [0.311, 0.299], arm: [0.305, 0.287], armSide: [0.323, 0.305], fore: [0.0425, 0.0395], wrist: [0.0285, 0.0245], face: [0.0905, 0.0888], facew: [0.0811, 0.082] };
 // The figure's own usual sizes, as shares of height
 const USUAL = { shoulder: [0.254, 0.233], inseam: [0.492, 0.473], arm: [0.298, 0.280] };
-// Girths at a body mass index of 22, and how much each grows with every point of it
-const GIRTH = { chest: [0.564, 0.0165, 0.588, 0.0142], waist: [0.424, 0.0185, 0.437, 0.0122], hips: [0.527, 0.0132, 0.626, 0.0168] }, HAIR = 0.988;
+// Usual girths at a body mass index of 22, and how much each grows with every point of it, from body surveys of adults. [man, woman]
+const GIRTH = { chest: [0.530, 0.0135, 0.540, 0.0115], waist: [0.445, 0.0140, 0.424, 0.0130], hips: [0.533, 0.0088, 0.586, 0.0110] }, HAIR = 0.988;
 const round = (a, b) => { const p = a / 2, q = b / 2; return Math.PI * (3 * (p + q) - Math.sqrt((3 * p + q) * (p + 3 * q))) * 1.02; };
 
 // front, side: what `stance` returned, either may be missing. person: { height (cm), female 0..1 }. loose: the clothes stand away from the body.
 // Returns sizes in cm and kg, and how each was found: 'seen' was measured in the photo, 'part' leans partly on what is usual.
-export function sizes(front, side, { height, female }, loose = true) {
+export function sizes(front, side, { height, female }, loose = true, guess = 22.5) {
   const g = k => FIG[k][0] * (1 - female) + FIG[k][1] * female, u = k => USUAL[k][0] * (1 - female) + USUAL[k][1] * female, S = (o, k, w = 'share') => (o?.[w]?.[k] ? o[w][k] / HAIR : null), out = {}, how = {}, mean = l => { const v = l.filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const put = (k, v, h) => { out[k] = Math.round(v * height * 10) / 10; how[k] = h; }, pull = (r, t, lo, hi) => clamp(1 + (r - 1) * t, lo, hi);
   if (S(front, 'shoulder')) put('shoulder', u('shoulder') * pull(S(front, 'shoulder') / g('shoulder'), 0.75, 0.86, 1.16), 'seen');
@@ -64,11 +64,11 @@ export function sizes(front, side, { height, female }, loose = true) {
   const leg = mean([S(front, 'hip') && 1 + (S(front, 'hip') / g('hip') - 1) * 2, S(front, 'knee') && 1 + (S(front, 'knee') / g('knee') - 1) * 1.4, S(side, 'hip') && 1 + (S(side, 'hip') / g('hipSide') - 1) * 2, S(side, 'knee') && 1 + (S(side, 'knee') / g('kneeSide') - 1) * 1.4]); if (leg) put('inseam', u('inseam') * pull(leg, 0.6, 0.9, 1.08), loose ? 'part' : 'seen');
   // the outline: the body itself in close clothes, only the most it could be in loose ones
   const lay = {}; for (const [k, t] of [['chest', 0.7], ['waist', 0.76], ['hips', 0.74]]) { const w = S(front, k, 'wide'), d = S(side, k, 'wide'); if (w && w < 0.36) lay[k] = round(w, d && d < 0.36 && d > w * 0.45 ? d : w * t); }
-  const usual = (k, b) => { const [a, da, c, dc] = GIRTH[k]; return (a + da * (b - 22)) * (1 - female) + (c + dc * (b - 22)) * female; }, all = lay.chest && lay.waist && lay.hips, bmiOf = v => (18.7 + 20.7 * (v - 1.347)) * (1 - female) + (17.3 + 23 * (v - 1.452)) * female; let b;
+  const usual = (k, b) => { const [a, da, c, dc] = GIRTH[k]; return (a + da * (b - 22)) * (1 - female) + (c + dc * (b - 22)) * female; }, all = lay.chest && lay.waist && lay.hips, total = b => usual('chest', b) + usual('waist', b) + usual('hips', b), bmiOf = v => 22 + (v - total(22)) / (total(23) - total(22)); let b;
   if (all && !loose) { const k = 0.96; b = clamp(bmiOf((lay.chest + lay.waist + lay.hips) * k), 15, 45); for (const q in lay) put(q, lay[q] * k, 'seen'); how.weight = 'seen'; }
   else {
-    const skin = mean([S(front, 'fore', 'wide') && 22.5 + (S(front, 'fore', 'wide') / g('fore') - 1) * 60, S(front, 'wrist', 'wide') && 22.5 + (S(front, 'wrist', 'wide') / g('wrist') - 1) * 35]); b = 22.5 + (skin ? clamp((skin - 22.5) * 0.5, -3.5, 6) : 0);
-    if (all) { const most = bmiOf((lay.chest + lay.waist + lay.hips) * 0.95), wide = most - 6; b = Math.min(Math.max(b, wide), most); for (const q in lay) if (usual(q, b) > lay[q] * 0.95) put(q, lay[q] * 0.95, 'part'); } how.weight = 'part';
+    const skin = mean([S(front, 'fore', 'wide') && 22.5 + (S(front, 'fore', 'wide') / g('fore') - 1) * 60, S(front, 'wrist', 'wide') && 22.5 + (S(front, 'wrist', 'wide') / g('wrist') - 1) * 35]); b = guess + (skin ? clamp((skin - 22.5) * 0.5, -3.5, 6) : 0);
+    if (all) { const most = bmiOf((lay.chest + lay.waist + lay.hips) * 0.95), wide = most - 6; b = Math.min(Math.max(b, wide), most); } for (const q in GIRTH) put(q, Math.min(usual(q, b), lay[q] ? lay[q] * 0.95 : 9), 'part'); how.weight = 'part';
   }
   out.weight = Math.round(b * (height / 100) ** 2 * 2) / 2; return { sizes: out, how };
 }

@@ -268,7 +268,8 @@ const mul = (A, B) => { const r = new Array(9); for (let i = 0; i < 3; i++) for 
 const app = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
 const axisRot = (u, a) => { const c = Math.cos(a), s = Math.sin(a), t = 1 - c, [x, y, z] = norm(u); return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c]; };
 const turn = (from, to, part = 1) => { const a = norm(from), b = norm(to), c = cross(a, b); return Math.hypot(...c) < 1e-6 ? axisRot([1, 0, 0], 0) : axisRot(c, Math.atan2(Math.hypot(...c), dot(a, b)) * part); };
-const deg = Math.PI / 180, TW = 8; // forearm twist that turns the palms to the thighs
+const deg = Math.PI / 180, TW = 8, // forearm twist that turns the palms to the thighs
+  IN = 0.35; // how far the top of the arm slides in under the shoulder as it hangs, dm
 
 // Returns a function that moves points by their bone weights into a relaxed standing pose.
 export function relax(B, P, m, wide = 0) {
@@ -280,11 +281,11 @@ export function relax(B, P, m, wide = 0) {
   for (const [S, sx] of [['.L', 1], ['.R', -1]]) {
     const sh = joint(B, P, 'upperarm01' + S + '____head'), el = joint(B, P, 'lowerarm01' + S + '____head'), wr = joint(B, P, 'wrist' + S + '____head');
     const L1 = dist(sh, el), L2 = dist(el, wr);
-    const out = clamp(Math.asin(clamp((hipX + 0.42 + wide - Math.abs(sh[0])) / (L1 + L2 * 0.8), 0.1, 0.6)), 8 * deg, 34 * deg);
+    const out = clamp(Math.asin(clamp((hipX + 0.42 + wide - Math.abs(sh[0]) + IN) / (L1 + L2 * 0.8), 0.1, 0.6)), 8 * deg, 34 * deg);
     const v1 = [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]], v2 = [wr[0] - el[0], wr[1] - el[1], wr[2] - el[2]];
     const d1 = [sx * Math.sin(out), -Math.cos(out), -0.03], d2 = [sx * Math.sin(out * 0.55), -Math.cos(out * 0.55), 0.2];
     const full = [
-      ['clavicle', turn(v1, d1, 0.3)], ['shoulder01', turn(v1, d1, 0.6)],
+      // the collarbone and the shoulder's top stay where they are as the arms come down, so the shoulder keeps its height
       ['upperarm01', turn(v1, d1, 1)], ['upperarm02', turn(v1, d1, 1)],
     ];
     for (const [n, R] of full) own[B.bi[n + S]] = R;
@@ -304,7 +305,7 @@ export function relax(B, P, m, wide = 0) {
     const p = B.bones[i].p;
     G[i] = own[i] || (p < 0 ? G[i] : G[p]);
     if (p < 0) O[i] = [0, 0, 0];
-    else { const h = app(G[p], H[i]).map((v, k) => v + O[p][k]), g = app(G[i], H[i]); O[i] = h.map((v, k) => v - g[k]); }
+    else { const h = app(G[p], H[i]).map((v, k) => v + O[p][k]), g = app(G[i], H[i]); O[i] = h.map((v, k) => v - g[k]); if (B.bones[i].name.startsWith('upperarm01')) O[i][0] -= Math.sign(H[i][0]) * IN; }
   }
   const M = new Float32Array(B.bones.length * 12);
   G.forEach((g, i) => { for (let r = 0; r < 3; r++) { for (let c = 0; c < 3; c++) M[i * 12 + r * 4 + c] = g[r * 3 + c]; M[i * 12 + r * 4 + 3] = O[i][r]; } });
@@ -322,7 +323,7 @@ export function relax(B, P, m, wide = 0) {
       }
       if (!S) { X = x; Y = y; Z = z; S = 1; }
       X /= S; Y /= S; Z /= S; S = 1;
-      for (const [a, b, c, sx] of caps) { const r = (X - a) ** 2 + (Y - b) ** 2 + (Z - c) ** 2 * 0.5; if (r < 4) { const q = Math.exp(-r / 0.7) * (globalThis.CAP ?? 0.2); X -= sx * q * 0.8; Y -= q * 0.6; } }
+      for (const [a, b, c, sx] of caps) { const r = (X - a) ** 2 + (Y - b) ** 2 + (Z - c) ** 2 * 0.5; if (r < 4) { const q = Math.exp(-r / 0.7) * 0.16; X -= sx * q * 0.8; Y -= q * 0.6; } }
       dst[v * 3] = X / S * s; dst[v * 3 + 1] = (Y / S - fl) * s; dst[v * 3 + 2] = Z / S * s;
     }
     return dst;
