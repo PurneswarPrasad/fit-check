@@ -425,7 +425,8 @@ export function relax(B, P, m, wide = 0) {
   for (const [S, sx] of [['.L', 1], ['.R', -1]]) {
     const sh = joint(B, P, 'upperarm01' + S + '____head'), el = joint(B, P, 'lowerarm01' + S + '____head'), wr = joint(B, P, 'wrist' + S + '____head');
     const L1 = dist(sh, el), L2 = dist(el, wr);
-    const out = clamp(Math.asin(clamp((hipX + 0.42 + wide - Math.abs(sh[0]) + IN) / (L1 + L2 * 0.8), 0.1, 0.6)), 8 * deg, 34 * deg);
+    // the arm opens until the hand clears the hips, longer arms having larger hands; the forearm opens about half as much as the upper arm
+    const need = hipX + 0.25 * ((L1 + L2) / 4.5) ** 2 + wide - Math.abs(sh[0]) + IN; let out = 8 * deg; while (out < 40 * deg && L1 * Math.sin(out) + L2 * Math.sin(out * 0.55) < need) out += 0.5 * deg;
     const v1 = [el[0] - sh[0], el[1] - sh[1], el[2] - sh[2]], v2 = [wr[0] - el[0], wr[1] - el[1], wr[2] - el[2]];
     const d1 = [sx * Math.sin(out), -Math.cos(out), -0.03], d2 = [sx * Math.sin(out * 0.55), -Math.cos(out * 0.55), 0.2];
     const full = [
