@@ -105,7 +105,9 @@ const NECK = [[0, 5.75, 0.35], [0.45, 5.75, 0.1], [0.5, 5.75, -0.3], [0, 5.85, -
 // Reshapes the head, in place. shape: what shapeOf returned.
 export async function reshape(B, P, shape, much = 1) {
   const m = await pointMap(), from = [], to = [], loose = [], b = m.id.map((_, i) => spot(P, m, i)), base = joint(B, P, 'head____head');
-  const wide = l => { const x = l.map(p => p[0]).sort((p, q) => p - q); return x.at(-6) - x[5]; }, q = shape.at, k = clamp(wide(q) / wide(b), 0.85, 1.18), S = shape.size;
+  // the points were kept where the head stood that day. Another height or starting figure puts the head elsewhere, so they are laid over this one's face first
+  const put = align(shape.at, b, m.slack.map(s => 1 / (0.05 + s))).put, q = shape.at.map(put);
+  const wide = l => { const x = l.map(p => p[0]).sort((p, q) => p - q); return x.at(-6) - x[5]; }, k = clamp(wide(q) / wide(b), 0.85, 1.18), S = shape.size;
   const grow = (p, t = 1) => [0, 1, 2].map(j => base[j] + (p[j] - base[j]) * (1 + (S * (j ? 1 : 1 + (k - 1) * 0.6) - 1) * t));
   m.id.forEach((_, i) => { const at = q[i], s = [0, 1, 2].map(j => base[j] + (at[j] - base[j]) * S), t = [0, 1, 2].map(j => b[i][j] + (s[j] - b[i][j]) * much * (j === 2 ? 0.75 : 1)); from.push(b[i]); to.push(t.map((v, j) => v - b[i][j])); loose.push(0.012 + m.slack[i] * 0.15); });
   const near = (x, y, z) => { const v = B.near(x, y, z); return [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]; };

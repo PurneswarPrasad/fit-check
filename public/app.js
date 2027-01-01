@@ -4,14 +4,13 @@ import { SLEEVED, SLEEVES, sleeveOf, SHAPES, CATS, PATTERNS, SAMPLES, clash } fr
 import { api, keyFrom } from './api.js';
 import * as photo from './photo.js';
 import * as you from './you.js';
-import { usualGirths } from './stature.js';
+import { figureOf, missed } from './person.js';
 import { outline, fitted, shaped, bare } from './real.js';
 import { POINTS, kindOf, pointsFor } from './fit.js';
 import { LETTERS, CHARTS, CUTS, sizable } from './sizes.js';
 
 const $ = id => document.getElementById(id);
 const GENDERS = { woman: ['Woman', 1], man: ['Man', 0], neutral: ['Gender-neutral', 0.5] };
-const TYPICAL = { woman: [163, 58], man: [176, 73], neutral: [170, 66] }; // cm, kg: what the figure and the examples start from
 const ASK = {
   height: { t: 'How tall are you?', how: 'Stand barefoot against a wall and mark the top of your head.', min: 100, max: 230, usual: [135, 208] },
   weight: { t: 'What do you weigh?', how: 'Your usual weight is fine. It shapes the arms, legs and face.', min: 25, max: 250, usual: [35, 180] },
@@ -55,13 +54,13 @@ const say = (k, v) => (k === 'height' && imp() ? (i => `${Math.floor(i / 12)} ft
 const read = s => { const v = parseFloat(String(s).replace(',', '.')); return isFinite(v) && v > 0 ? v : null; };
 
 /* figure */
-// what the full-length photo says about a size, brought to the height now typed. Typed sizes always win.
-const seen = k => { const g = S.guess; if (!g?.sizes[k]) return null; const q = (S.body.height || g.height) / g.height; return g.sizes[k] * (k === 'weight' ? q * q : q); };
-const person = () => {
-  const g = S.gender || 'woman', [h, w] = TYPICAL[g], female = GENDERS[g][1], B = Object.fromEntries([...Object.keys(ASK), ...Object.keys(EXTRA)].map(k => [k, S.body[k] || seen(k)]).filter(([, v]) => v));
-  const height = S.body.height || h, weight = B.weight || w * (height / h) ** 2, usual = usualGirths({ height, weight, female }, B); // chest, waist and hips not given yet are usual ones for this figure
-  return { female, muscle: BUILDS[S.build][1], face: FACES[S.face][1], ...usual, ...B, height, weight, soft: Object.keys(usual).filter(k => !B[k]) };
-};
+// Sizes the person typed always win. What their full-length photo says comes next, moved along with what they typed, and then what is usual.
+const figure = (typed = S.body) => { const g = S.gender || 'woman'; return figureOf({ gender: g, female: GENDERS[g][1], typed, guess: S.guess }); };
+const person = () => ({ female: GENDERS[S.gender || 'woman'][1], muscle: BUILDS[S.build][1], face: FACES[S.face][1], ...figure() });
+// what the photo says about a size nobody typed
+const seen = k => (S.guess?.sizes[k] ? figure({ ...S.body, [k]: undefined })[k] : null);
+// said when the sizes cannot all be had on one body
+const offNote = () => { const m = fig?.last?.m, off = m ? missed(S.body, m) : []; return off.length ? `The figure cannot show these sizes exactly, so it is as close as it can get. It shows ${off.map(k => `${k === 'weight' ? 'weight' : (ASK[k] || EXTRA[k]).t.toLowerCase()} at ${say(k, m[k])}`).join(', ')}.` : ''; };
 const look = () => ({ tone: S.tone, hair: S.hair || (S.gender === 'man' ? 'short01' : S.gender === 'neutral' ? 'short03' : 'toigo_curled_under_bob'), hairColor: S.hairColor, ...ownFace() });
 // The person's own face. The finished picture is fetched once from their account; a face being tried is shown before it is kept.
 let kept = { v: 0, image: null };
@@ -71,7 +70,7 @@ let busy = false, again = false;
 async function refresh() {
   if (!fig) return; if (busy) { again = true; return; }
   busy = true;
-  try { const on = S.step === 'done' ? wearing() : []; await Promise.all([faceIn(), ...on.map(cloth)]); await fig.show(person(), look(), on.map(dressed)); $('load').hidden = true; tags(); if (S.step === 'review' || S.step === 'extra') facts(); if (S.step === 'you') document.querySelectorAll('[data-read]').forEach(x => { const k = x.dataset.read; if (!S.body[k] && !seen(k)) x.parentNode.previousSibling.textContent = say(k, fig.last.m[k]); }); }
+  try { const on = S.step === 'done' ? wearing() : []; await Promise.all([faceIn(), ...on.map(cloth)]); await fig.show(person(), look(), on.map(dressed)); $('load').hidden = true; tags(); if (S.step === 'review' || S.step === 'extra') facts(); if ($('off')) $('off').textContent = offNote(); if (S.step === 'you') document.querySelectorAll('[data-read]').forEach(x => { const k = x.dataset.read; if (!S.body[k] && !seen(k)) x.parentNode.previousSibling.textContent = say(k, fig.last.m[k]); }); }
   catch (e) { console.error(e); $('load').hidden = false; $('load').textContent = 'Part of the figure did not load. Check your connection, then change any setting to try again.'; }
   busy = false; if (again) { again = false; refresh(); }
 }
@@ -119,10 +118,10 @@ function ask(k) {
   const next = () => { if (!$('next').disabled) after(STEPS[STEPS.indexOf(k) + 1])(); };
   const box = (id, value, u, on, ph) => el('label', {}, el('input', { id, type: 'text', inputMode: 'decimal', autocomplete: 'off', value, placeholder: ph, 'aria-label': `${a.t} in ${u}`, oninput: on, onkeydown: e => e.key === 'Enter' && next() }), u);
   let fields;
-  if (k === 'height' && imp()) { const i = v ? Math.round(v / 2.54) : null, t = Math.round(person().height / 2.54), on = () => { const f = read($('q-ft').value), n = read($('q-in').value) || 0; val = f ? (f * 12 + n) * 2.54 : null; check(); }; fields = [box('q-ft', i ? Math.floor(i / 12) : '', 'ft', on, String(Math.floor(t / 12))), box('q-in', i ? i % 12 : '', 'in', on, String(t % 12))]; }
+  if (k === 'height' && imp()) { const i = v ? Math.round(v / 2.54) : null, t = Math.round(person().height / 2.54), on = () => { const f = read($('q-ft').value), n = read($('q-in').value) || 0; val = f ? (f * 12 + n) * 2.54 : null; check(); }; fields = [box('q-ft', i ? Math.floor(i / 12) : '', 'ft', () => { $('q-in').placeholder = read($('q-ft').value) ? '0' : String(t % 12); on(); }, String(Math.floor(t / 12))), box('q-in', i ? i % 12 : '', 'in', on, i ? '0' : String(t % 12))]; } // once the feet are given, no inches means 0 inches, and the box says so
   else { const typical = est || person()[k]; fields = [box('q-' + k, v ? r1(out(k, v)) : '', unitOf(k), e => { val = read(e.target.value); if (val != null) val = inn(k, val); check(); }, String(Math.round(out(k, typical))))]; }
   setTimeout(check);
-  return [title(a.t), el('p', { className: 'soft' }, a.how), units(() => draw()), el('div', { className: 'field' }, fields), note, nav(next, 'Next', v == null && !from)];
+  return [title(a.t), el('p', { className: 'soft' }, a.how), units(() => draw()), el('div', { className: 'field' }, fields), note, el('p', { className: 'warn', id: 'off', role: 'status' }, offNote()), nav(next, 'Next', v == null && !from)];
 }
 
 const PANEL = {
@@ -134,7 +133,7 @@ const PANEL = {
     ...Object.entries(EXTRA).map(([k, a]) => { const note = el('p', { className: 'warn', role: 'status' });
       return el('div', {}, el('h2', {}, a.t), el('p', { className: 'small' }, a.how), el('div', { className: 'field', style: 'margin:0 0 6px' }, el('label', {}, el('input', { className: 'sm', id: 'q-' + k, type: 'text', inputMode: 'decimal', autocomplete: 'off', value: S.body[k] ? r1(out(k, S.body[k])) : '', 'aria-label': `${a.t} in ${unitOf(k)}`, 'data-est': k,
         oninput: e => { let v = read(e.target.value); if (v != null) v = inn(k, v); const d = v == null ? null : doubt(k, v); note.textContent = d?.text || ''; if (d?.stop || v == null) delete S.body[k]; else S.body[k] = v; save(); soon(); } }), unitOf(k))), note); }),
-    nav(after('look'))],
+    el('p', { className: 'warn', id: 'off', role: 'status' }, offNote()), nav(after('look'))],
   look: () => { const pick = (k, v, b) => press(b, (k === 'hair' ? look().hair : S[k]) === v), set = (k, v) => () => { S[k] = v; save(); const y = document.querySelector('.panel').scrollTop, id = document.activeElement?.id; draw(); document.querySelector('.panel').scrollTop = y; $(id)?.focus({ preventScroll: true }); refresh(); };
     return [title('Make it look like you'),
       el('h2', {}, 'Build'), el('div', { className: 'opts two' }, Object.entries(BUILDS).map(([k, [n]]) => pick('build', k, el('button', { className: 'opt', id: 'b-' + k, onclick: set('build', k) }, n)))),
@@ -480,8 +479,8 @@ function facts() {
   const box = $('facts'); if (!box) return;
   const edit = k => el('button', { className: 'link', id: 'e-' + k, style: 'padding:0;min-height:28px', 'aria-label': 'Edit ' + (ASK[k] || EXTRA[k]).t, onclick: () => { back = 'review'; go(EXTRA[k] ? 'extra' : k); } }, 'Edit');
   const rows = [...Object.keys(ASK), ...Object.keys(EXTRA)].flatMap(k => [el('dt', {}, { height: 'Height', weight: 'Weight', chest: 'Chest or bust' }[k] || (ASK[k] || EXTRA[k]).t), el('dd', {}, S.body[k] ? say(k, S.body[k]) : k === 'height' || k === 'weight' ? say(k, person()[k]) : say(k, m[k])), el('dd', {}, S.body[k] ? '' : el('small', {}, seen(k) ? 'from photo ' : 'estimate '), edit(k))]);
-  const off = ['chest', 'waist', 'hips', 'shoulder', 'inseam', 'arm'].filter(k => S.body[k] && Math.abs(m[k] - S.body[k]) > 2);
-  box.replaceChildren(el('dl', {}, rows), units(() => { draw(); }), off.length ? el('p', { className: 'warn', style: 'margin-top:12px' }, 'The figure could not match everything exactly. It shows ' + off.map(k => `${(ASK[k] || EXTRA[k]).t.toLowerCase()} at ${say(k, m[k])}`).join(', ') + '.') : '');
+  const note = offNote();
+  box.replaceChildren(el('dl', {}, rows), units(() => { draw(); }), note ? el('p', { className: 'warn', style: 'margin-top:12px' }, note) : '');
 }
 
 function draw(move) {
