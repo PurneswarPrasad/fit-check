@@ -37,6 +37,17 @@ for (const [g, t] of steps) {
   for (const k of p.eased) if (Math.abs(p[k] / t[k] - 1) > 0.15) assert.ok(missed(t, m).includes(k), `${name}: the page should say that the ${k} is not as typed`);
 }
 
+/* ---------- the body runs on between the belly and the thighs, and between the back and the seat ---------- */
+
+const ring = y => { const l = []; for (let v = 0; v < 13380; v++) if (!B.isArm[v] && Math.abs(B.A.pos[v * 3 + 1] - y) < 0.16) l.push(v); return l; }, FRONT = [1.9, 1.4, 1, 0.6, 0.2, -0.2, -0.6, -1, -1.5], BACK = [3, 2.6, 2.2, 1.8, 1.4, 1, 0.6], rings = new Map([...FRONT, ...BACK].map(y => [y, ring(y)]));
+// how far, in cm, the outline falls behind a straight line from the first level to the last
+const hollow = (P, s, ys, dir) => { const z = ys.map(y => Math.max(...rings.get(y).map(v => dir * P[v * 3 + 2])) * s), e = ys.length - 1; return Math.max(...z.map((q, i) => z[0] + (z[e] - z[0]) * (ys[0] - ys[i]) / (ys[0] - ys[e]) - q)); };
+let shapes = 0;
+for (const [g, height] of [['woman', 163], ['man', 176], ['neutral', 170]]) for (const t of [...[18, 22, 27, 34, 41, 48].map(b => ({ height, weight: b * (height / 100) ** 2 })), { height, weight: 85, waist: 112 }, { height, weight: 85, hips: 125 }, { height, weight: 100, waist: 84 }, { height: 150, weight: 99.8, chest: 114.3, waist: 83.8, hips: 102.9 }]) {
+  const { m, rest } = figure(g, t), name = `${g} ${JSON.stringify(t)}`, a = hollow(rest, m.scale, FRONT, 1), b = hollow(rest, m.scale, BACK, -1); shapes++;
+  assert.ok(a < 2.2, `${name}: the front is cut in by ${a.toFixed(1)} cm between the belly and the thighs`); assert.ok(b < 2.8, `${name}: the back is cut in by ${b.toFixed(1)} cm above the seat`);
+}
+
 /* ---------- long hair stays outside the back ---------- */
 
 const U = underFaces(B); let strands = 0;
@@ -45,4 +56,4 @@ for (const style of ['long01', 'braid01']) for (const t of [{ height: 163 }, { h
   hang(hair, [{ p: back, faces: U.faces, side: 4 }], { top, middle: j[2] * s });
   for (let v = 0; v < hair.length; v += 3) { if (hair[v + 1] > top - 0.05 || hair[v + 2] > 0) continue; let near = null, d = 0.02; for (let w = 0; w < back.length; w += 3) { const e = Math.hypot(back[w] - hair[v], back[w + 1] - hair[v + 1]); if (back[w + 2] < 0 && e < d) { d = e; near = back[w + 2]; } } if (near != null) { strands++; assert.ok(hair[v + 2] < near + 0.01, `${style} ${JSON.stringify(t)}: hair is ${((hair[v + 2] - near) * 100).toFixed(1)} cm inside the back`); } }
 }
-console.log(`Edited figures: a saved face stays in place, ${n} odd sets of sizes give whole bodies, ${strands} points of long hair lie outside the back.`);
+console.log(`Edited figures: a saved face stays in place, ${n} odd sets of sizes give whole bodies, ${shapes} thin to heavy bodies have no gap under the belly or above the seat, ${strands} points of long hair lie outside the back.`);

@@ -113,12 +113,13 @@ export function morphWeights(s) {
   add('mouth-angles-up', 0.35); add('head-age-decr', 0.35);
   for (const k in s.tweaks) {
     const x = s.tweaks[k]; if (!x) continue;
+    if (k === 'waist-in') { add(k, x); continue; } // works both ways
     const [dn, up] = PAIRS[k] || [k + '-decr', k + '-incr'];
     if (x < 0) add(dn, -x); else add(up, x);
   }
   return w;
 }
-const PAIRS = { 'jaw-full': ['jaw-full', 'jaw-full'], 'belly-flat': ['belly-flat', 'belly-flat'], 'waist-in': ['waist-in', 'waist-in'], cup: ['female-young-mincup-averagefirmness', 'female-young-maxcup-averagefirmness'] };
+const PAIRS = { 'jaw-full': ['jaw-full', 'jaw-full'], 'belly-flat': ['belly-flat', 'belly-flat'], cup: ['female-young-mincup-averagefirmness', 'female-young-maxcup-averagefirmness'] };
 
 export function morph(B, weights, out = new Float32Array(B.A.pos.length)) {
   out.set(B.A.pos);
@@ -232,18 +233,50 @@ function shapeParts(B, P, want, s) {
     const J = L.s === '.L' ? J0 : bonesOf(B, P, L.s), along = (a, b) => { const d = minus(b, a), l = Math.hypot(...d); return { a, d: d.map(v => v / l), l }; };
     const up = along(J.shoulder, J.elbow), low = along(J.elbow, J.wrist), at = (b, t) => t * b.l, hand = 1 + (k.wrist - 1) * 0.35;
     const armK = through([[at(up, -0.1), 1 + (k.arm - 1) * 0.35], [at(up, 0.42), k.arm], [at(up, 0.62), k.arm], [up.l, (k.arm + k.forearm) / 2], [up.l + at(low, 0.16), k.forearm], [up.l + at(low, 0.3), k.forearm], [up.l + at(low, 0.88), k.wrist], [up.l + at(low, 1), k.wrist], [up.l + at(low, 1.35), hand]]);
-    for (const v of L.armList) {
+    if (want.arm) for (const v of L.armList) {
       const p = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], a = minus(p, up.a), b = minus(p, low.a), t1 = times(a, up.d), t2 = times(b, low.d), m = smooth((t1 - up.l + t2) / 2 / 0.8 + 0.5), f = (armK((1 - m) * t1 + m * (up.l + t2)) - 1) * L.arm[v];
       for (let i = 0; i < 3; i++) P[v * 3 + i] += f * ((a[i] - up.d[i] * t1) * (1 - m) + (b[i] - low.d[i] * t2) * m);
     }
     const { hip, knee, foot } = J, y = (a, b, t) => -(a[1] + (b[1] - a[1]) * t), legK = through([[y(hip, knee, -0.12), 1], [y(hip, knee, 0.17), k.thigh], [y(hip, knee, 0.4), k.thigh], [y(hip, knee, 0.86), k.knee], [y(knee, foot, 0), (k.knee + k.calf) / 2], [y(knee, foot, 0.22), k.calf], [y(knee, foot, 0.36), k.calf], [y(knee, foot, 0.85), k.ankle], [y(knee, foot, 0.92), k.ankle], [y(knee, foot, 1.1), 1]]);
     for (const v of L.legList) {
       const Y = P[v * 3 + 1], [a, b] = Y > knee[1] ? [hip, knee] : [knee, foot], t = clamp((Y - a[1]) / (b[1] - a[1]), 0, 1), f = (legK(-Y) - 1) * L.leg[v];
-      P[v * 3] += f * (P[v * 3] - a[0] - (b[0] - a[0]) * t); P[v * 3 + 2] += f * (P[v * 3 + 2] - a[2] - (b[2] - a[2]) * t);
+      P[v * 3] += f * (P[v * 3] - a[0] - (b[0] - a[0]) * t); P[v * 3 + 2] += f * (P[v * 3 + 2] - a[2] - (b[2] - a[2]) * t) - Math.max(0, f) * (Y > knee[1] ? 0.45 * (1 - t) : 0);
     }
   }
-  P.neck = k.neck; roundNeck(B, P, J0, k.neck); return P;
+  if (want.neck) { P.neck = k.neck; roundNeck(B, P, J0, k.neck); } return P;
 }
+/* ---------- soft parts: how fat hangs between the places a tape goes ---------- */
+
+// How much of the body is soft, 0..1: from the weight for the height, or from the waist for the height when that says more
+const softness = p => { const b = p.weight / (p.height / 100) ** 2; return Math.max(step01(19, 34, b), p.waist ? step01(0.44, 0.64, p.waist / p.height) : 0); };
+
+// The size controls each swell a band: the waist, the hips, the thigh. Between the bands the body stayed as slim as it was, so a heavy figure was cut in under the belly and above the seat.
+// Here the front runs on from the belly to the thighs, and the back from the back's width to the seat.
+const FRONT = [1.9, 1.5, 1.1, 0.7, 0.3, -0.1, -0.5, -1, -1.6], BACK = [3, 2.6, 2.2, 1.8, 1.4, 1, 0.6];
+function softOf(B) {
+  if (B.soft) return B.soft;
+  const X = B.A.pos, arms = B.bones.map(b => /arm|wrist|finger|metacarpal|shoulder|clavicle/.test(b.name)), list = [], at = (y, x, dir) => { let best = 0, far = -9; for (let v = 0; v < N_BODY; v++) { if (B.isArm[v] || Math.abs(X[v * 3 + 1] - y) > 0.16 || Math.abs(X[v * 3] - x) > 0.2) continue; const z = X[v * 3 + 2] * dir; if (z > far) { far = z; best = v; } } return best; };
+  for (let v = 0; v < N_BODY; v++) {
+    const x = Math.abs(X[v * 3]), y = X[v * 3 + 1], z = X[v * 3 + 2]; if (y < -1.8 || y > 5.4) continue;
+    let free = 1; for (let k = 0; k < 4; k++) if (arms[B.A.wi[v * 4 + k]]) free -= B.A.wv[v * 4 + k]; if (free < 0.01) continue;
+    const mid = 0.1, side = 1 - step01(0.8, 2, x), legs = 1 - step01(-0.25, -0.7, y) * (1 - step01(0.1, 0.5, x)); // between the legs nothing moves
+    list.push([v, y, side * legs * (1 - 0.75 * step01(-0.1, -0.9, y)) * step01(mid - 0.3, mid + 0.6, z), side * step01(mid + 0.2, mid - 0.6, z), clamp(free, 0, 1)]);
+  }
+  return (B.soft = { list, front: FRONT.map(y => [0.5, 0.8, 1.1, 1.4].map(x => at(y, x, 1))), back: BACK.map(y => [0.5, 0.8, 1.1].map(x => at(y, x, -1))) });
+}
+function settle(B, P, soft) {
+  const S = softOf(B), z = (vs, dir) => dir * Math.max(...vs.map(v => dir * P[v * 3 + 2]));
+  // what each level lacks to reach the straight line between the first and the last
+  const lack = (ys, vs, dir) => { const n = ys.length - 1, a = z(vs[0], dir), b = z(vs[n], dir); return through(ys.map((y, i) => [-y, dir * Math.max(0, dir * (a + (b - a) * (ys[0] - y) / (ys[0] - ys[n]) - z(vs[i], dir)))])); };
+  const front = lack(FRONT, S.front, 1), back = lack(BACK, S.back, -1), full = y => Math.max(0, 1 - ((y - 0.9) / 1.5) ** 2) ** 2;
+  // a heavy back is carried over the seat, not behind it
+  const lean = Math.max(0, z(S.back[6], -1) - z(S.back[0], -1)) * 0.8 * soft, up = y => step01(1.2, 2.6, y) * (1 - step01(3.9, 5.3, y));
+  for (const [v, y, f, b, free] of S.list)
+    P[v * 3 + 2] += free * ((0.3 + 0.7 * soft) * front(-y) * f + HANG * soft * full(y) * f + 0.8 * soft * back(-y) * b + lean * up(y));
+  return P;
+}
+const HANG = 0.12;
+
 // A thicker or thinner neck. It still narrows towards the head.
 const taper = through([[0, 1.1], [0.45, 1], [1, 0.5]]);
 function roundNeck(B, P, { neck, head }, k, back) {
@@ -296,7 +329,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // Where men's and women's bodies differ beyond their tape sizes, so that the same sizes still give two different figures. [man, woman]
 // muscle: how much of the muscular shape is used, as the limbs get their size from `shapeParts` and only need its form.
-const SEX = { shoulder: [-0.15, -0.3], vshape: [0.3, 0], seat: [0, 0.3], cup: [0, 0.9], belly: [1.2, 0.8], waist: [0, 0.6], muscle: [0.8, 0.45] };
+const SEX = { shoulder: [-0.15, -0.3], vshape: [0.3, 0], seat: [0, 0.3], cup: [0, 0.9], belly: [1.2, 0.8], waist: [0, 0.6], muscle: [0.8, 0.45], fat: [0.9, 0.3], wide: [0, 1.3], even: [0, 1.2] };
 
 function spec(p, x) {
   const [w, bust, waist, hips, sh, legs, arms] = x, f = p.female, own = k => SEX[k][0] * (1 - f) + SEX[k][1] * f;
@@ -308,8 +341,8 @@ function spec(p, x) {
       'bust-circ': bust, 'underbust-circ': bust * (1 - 0.75 * f), 'waist-circ': waist, 'hips-circ': hips,
       'shoulder-dist': sh + own('shoulder'), 'upperleg-height': legs, 'lowerleg-height': legs, 'upperarm-length': arms, 'lowerarm-length': arms,
       'stomach-tone': clamp(p.muscle * 1.4 - 0.1, -0.3, 1) * 0.8, cup: f * clamp(own('cup') + bust * 0.45, -0.6, 1.4),
-      'jaw-full': step01(23, 45, p.weight / (p.height / 100) ** 2), 'torso-vshape': own('vshape'), 'buttocks-volume': own('seat'), 
-      'waist-in': own('waist'), 'belly-flat': own('belly') * clamp(1.6 - flat, 0, 1) * clamp(p.muscle * 2, 0, 1), // softer and heavier bodies keep their belly
+      'jaw-full': step01(23, 45, p.weight / (p.height / 100) ** 2), 'torso-vshape': own('vshape'), 'buttocks-volume': own('seat') + own('fat') * softness(p),
+      'waist-in': own('waist') - own('wide') * softness(p) - 0.9 * Math.max(0, waist - 1.3), 'belly-flat': Math.max(own('belly') * clamp(1.6 - flat, 0, 1) * clamp(p.muscle * 2, 0, 1), own('even') * (1 - softness(p))), // softer and heavier bodies keep their belly
     },
   };
 }
@@ -334,8 +367,8 @@ export function fit(B, p) {
 }
 function search(B, p, x) {
   const P = new Float32Array(B.A.pos.length);
-  const parts = usualParts(p), tall = P => { let a = -1e9, b = 1e9; for (let v = 0; v < N_BODY; v++) { const y = P[v * 3 + 1]; if (y > a) a = y; if (y < b) b = y; } return a - b; };
-  const run = x => { morph(B, morphWeights(spec(p, x)), P); return measure(B, shapeParts(B, P, parts, p.height / tall(P)), p.height); };
+  const parts = usualParts(p), soft = softness(p), tall = P => { let a = -1e9, b = 1e9; for (let v = 0; v < N_BODY; v++) { const y = P[v * 3 + 1]; if (y > a) a = y; if (y < b) b = y; } return a - b; };
+  const run = x => { morph(B, morphWeights(spec(p, x)), P); const s = p.height / tall(P); settle(B, shapeParts(B, P, parts, s), soft); shapeParts(B, P, { thigh: parts.thigh }, s); /* the belly above it also swells the thigh a little */ return measure(B, P, p.height); };
   const active = [0, 1, 2, 3], goals = WANT.filter(([k]) => p[k]).map(([k, w]) => [k, p.soft?.includes(k) ? w * 0.4 : w]);
   if (p.shoulder) active.push(4); if (p.inseam) active.push(5); if (p.arm) active.push(6);
   const residual = (m, x) => [
