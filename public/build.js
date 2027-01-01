@@ -48,7 +48,8 @@ export function usualParts(p) {
       if (!part) continue;
       const { full, sd, plain } = SURVEY[sex][k], rough = plain[0] + plain[1] * p.height + plain[2] * p.weight;
       const usual = clamp(full[0] + full[1] * p.height + full[2] * p.weight + full[3] * p.chest + full[4] * p.hips, rough - 3 * sd, rough + 3 * sd);
-      out[k] += part * (Math.max(usual, rough * 0.75) + m * MUSCLE[k] * sd - (k === 'arm' ? RELAXED[sex] : 0));
+      const top = k === 'thigh' ? p.hips * 0.66 : 999; // no thigh is nearly as big around as the hips above it
+      out[k] += part * (Math.min(top, Math.max(usual, rough * 0.75)) + m * MUSCLE[k] * sd - (k === 'arm' ? RELAXED[sex] : 0));
     }
   }
   return out;

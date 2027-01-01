@@ -1,7 +1,8 @@
 // Draws the figure: materials, light, camera and controls. Geometry comes from body.js.
 import * as THREE from './lib/three.module.min.js';
 import { reshape } from './likeness.js';
-import { readPack, openBody, openProxy, fit, measure, relax, attach, attachWeights, normals, growUnder, underFaces, joint } from './body.js';
+import { readPack, openBody, openProxy, fit, measure, relax, attach, attachWeights, normals, growUnder, underFaces, joint, plainNeck } from './body.js';
+import { hang } from './hair.js';
 import { mapOnto, sleeveLine, neckLine } from './fit.js';
 import { openGarment, refined, surface, groups, settle, hemDistance, covered } from './cloth.js';
 import { SHAPES, tile } from './garments.js';
@@ -162,7 +163,10 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
   };
 
   let state = null, last = null, faceImage = null;
-  const drape = slot => { const q = parts[slot]; if (!q || !last) return; const w = last.put(attach(B, last.rest, q.p), q.p.wi, q.p.wv); pour(q.g, w, normals(w, q.p.fv)); if (slot === 'hair') tuck(); };
+  let over = []; // what the hair lies on: the surfaces of the clothes now worn
+  const drape = slot => { const q = parts[slot]; if (!q || !last) return; const hair = slot === 'hair', w = last.put(attach(B, hair ? last.slim ??= plainNeck(B, last.rest, last.neck) : last.rest, q.p), q.p.wi, q.p.wv);
+    if (hair && skinNow) { const s = last.m.scale / 100, j = joint(B, last.rest, 'neck01____head'); hang(w, [{ p: skinNow.c, faces: U.faces, side: 4 }, ...over], { top: (j[1] - last.m.floor) * s, middle: j[2] * s }); }
+    pour(q.g, w, normals(w, q.p.fv)); if (slot === 'hair') tuck(); };
   // hair under a hat's crown is not drawn
   let hatOn = false, full = false; const hatLine = (y, z) => y > BRIM[0] - (full ? 0.11 : 0) + BRIM[1] * z ? 1 : 0; // fuller hair is cut a little lower, so it does not come through the brim
   function tuck() { const q = parts.hair; ku.hat.value = hatOn ? 1 : 0; if (!q) return; const b = q.p.home ??= attach(B, B.A.pos, q.p), a = new Float32Array(q.g.userData.vi.length); if (hatOn) q.g.userData.vi.forEach((v, i) => (a[i] = hatLine(b[v * 3 + 1], b[v * 3 + 2]))); q.g.setAttribute('aHide', new THREE.BufferAttribute(a, 1)); }
@@ -361,7 +365,8 @@ export async function createFigure(canvas, { base = 'data/', onProgress = () => 
         const cx = hem.reduce((s, h) => s + h[0], 0) / hem.length, cz = hem.reduce((s, h) => s + h[2], 0) / hem.length, bin = Array.from({ length: 24 }, () => [0, 0, 0]), at = (x, z) => Math.floor((Math.atan2(x - cx, z - cz) / Math.PI + 1) * 11.999); for (const h of hem) for (const o of [-1, 0, 1]) { const b = bin[(at(h[0], h[2]) + o + 24) % 24]; b[0] = Math.max(b[0], h[1]); b[1] = Math.max(b[1], Math.hypot(h[0] - cx, h[2] - cz)); b[2]++; }
         const top = hem.reduce((s, h) => Math.max(s, h[1]), -9); for (let v = 0; v < gs[q].n; v++) { if (gs[q].main[v] !== side) continue; const x = r.x[v * 3], y = r.x[v * 3 + 1], z = r.x[v * 3 + 2], b = bin[at(x, z)], y0 = b[2] ? b[0] : top; if (Math.hypot(x - cx, z - cz) < (b[1] || 0.05) + 0.004) hide[q][v] = Math.max(hide[q][v], (y - y0 + 0.012) * 1); } } }); });
     if (hasShoes) for (let v = 0; v < 13380; v++) if (B.A.pos[v * 3 + 1] < -7.35) hs[v] = 1;
-    commit(); lay(bodyG, 'aHide', hs); lay(clothG, 'aHide', hc);
+    over = done.flatMap((r, q) => (['shoes', 'bottoms'].includes(SHAPES[items[q].shape].cat) || items[q].shape === 'hat' ? [] : [{ p: r.x, faces: gs[q].fv, side: 4 }]));
+    commit(); drape('hair'); lay(bodyG, 'aHide', hs); lay(clothG, 'aHide', hc);
     worn.forEach(o => { man.remove(o); o.geometry.dispose(); }); worn = [];
     let lift = 0;
     done.forEach((r, q) => { const g = gs[q], G = gather4(g, g.uv, g.pat, g.base); pour(G, r.x, r.N); lay(G, 'aEdge', r.edge); lay(G, 'aHide', hide[q]); photoOn(G, g, items[q]); worn.push(add(G, ms[q], 0, true)); if (items[q].sleeve || items[q].form?.neck) worn.at(-1).customDepthMaterial = sleeveDepth; worn.at(-1).userData = { shape: items[q].shape, x: r.x, g };
