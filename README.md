@@ -112,6 +112,7 @@ These are under `vars` in `wrangler.jsonc`:
 | `public/view.js`, `body.js`, `cloth.js`, `sizes.js`, `garments.js` | The 3D figure, its proportions, how clothes hang, sizes, and the ready-made shapes |
 | `public/you.js` | Turning a selfie and a full-length photo into the figure's face and proportions |
 | `public/likeness.js` | Finding the face, reshaping the figure's head to it, and laying the photo's skin on it |
+| `public/person.js`, `hair.js` | Turning typed and photo sizes into one body that could exist, and keeping long hair outside the back |
 | `public/stature.js` | Reading proportions from a full-length photo |
 | `public/photo.js` | Cutting a garment out of its photo and lifting its cloth and print |
 | `public/real.js`, `fit.js` | Placing the photo on the 3D shape: following the garment's outline, matching it to the shape, and changing the shape's length, width and sleeves |
@@ -121,7 +122,7 @@ These are under `vars` in `wrangler.jsonc`:
 | `migrations/` | The database tables |
 | `tools/` | `npm start` and `npm run owner-link` |
 | `tools/hair/` | Builds the two curtains hairstyles: `node tools/hair/curtains.mjs`, then `python3 tools/hair/strands.py` for the strands |
-| `test/` | `npm test`: accounts, privacy, limits and photo reading, using stand-ins so it costs nothing |
+| `test/` | `npm test`: accounts, privacy, limits, photo reading, body sizes and edited figures, using stand-ins so it costs nothing |
 
 ## Credits
 
